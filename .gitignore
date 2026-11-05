@@ -27,7 +27,8 @@ scripts/*.log
 *.tmpdir/
 
 # Python
-ml/__pycache__/
+__pycache__/
+*.pyc
 ml/.venv/
 ml/*.egg-info
 ml/.ipynb_checkpoints/
