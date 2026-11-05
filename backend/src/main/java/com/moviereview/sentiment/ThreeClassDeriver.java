@@ -57,7 +57,10 @@ public class ThreeClassDeriver {
      * @return 三分类极性
      */
     public SentimentPolarity derive(double posProb, double negProb) {
-        if (Math.abs(posProb - negProb) < theta) {
+        // 浮点容差：0.6 - 0.4 在 double 下算出 0.19999999999999996，
+        // 0.01 - 0.21 算出 0.19999999999999998 —— 无论偏向哪边都可能与 θ=0.2 比错。
+        // 所以给「差值」本身加容差，让边界语义回到数学值：严格小于 θ 才算中性。
+        if (Math.abs(posProb - negProb) < theta - EPSILON) {
             return SentimentPolarity.NEUTRAL;
         }
         return posProb > negProb ? SentimentPolarity.POSITIVE : SentimentPolarity.NEGATIVE;

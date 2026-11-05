@@ -42,23 +42,28 @@ cd frontend && npm run dev           # :5173
 4. **`sampleCount` 字段名**：雷达图接口必须用 `sampleCount`（前端读的名字），不是 `mentionedCount`。
 5. **MySQL 26.x 不支持 `CREATE INDEX IF NOT EXISTS`**，索引在 `CREATE TABLE` 内用 `KEY` 声明。
 6. **CSV 数据源无电影元数据**：导演/演员/年份/简介全为空，前端已做占位处理。
+7. **模型装配只在 `AnalyzerRegistry` 一处**。不要在 Service/Controller 里 `new XxxSentimentAnalyzer()`——那正是「三模型只有界面没有骨架」这个 bug 的成因。
+8. **模型不可用时必须报错，绝不静默降级到 L0**。请求的模型用不了就返回 4xx 并说明缺什么；换成 L0 顶替等于欺骗用户（L1 例外：它是异步兜底臂，按约定降级并标注）。
+9. **`application-test.yml` 里 L2 路径必须指向不存在的目录**。否则导出过模型的机器上「不可用必须报错」这类断言会时绿时红，测出来的是机器状态而非代码行为。
+10. **测试环境的 L2 与真实 L2 是两回事**：`L2OnnxSentimentAnalyzerTest` 自己用 `@EnabledIf` 探测模型，不依赖 Spring 配置里的路径。
 
 ## 当前状态与下一步
 
-**已完成**：L0 规则引擎、三分类派生、方面级分析（四维）、关键词、评测框架、用户体系、8 个前端页面、后台管理。**181 个测试通过**（4 个跳过）。
+**已完成**：L0 规则引擎、三分类派生、方面级分析（四维）、关键词、评测框架、用户体系、8 个前端页面、后台管理、三模型接线、L2 本地推理。**219 个测试通过，0 跳过**。
 
-**2026-11-04 完成的 P1 项**：
-- **情感词典**：从 43 词硬编码搬到 `backend/src/main/resources/sentiment-lexicon.json`，扩到 **382 词**（含影视领域词）。改词表只改 JSON，不需要动 Java 代码。
-- **L0 规则**：新增三条 —— 无信号默认倾向、中性标记词让位、褒贬混合判中性。Accuracy 0.3740 → **0.7698**（三组归因数字见审计文档）。
-- **关键词**：接入 HanLP portable（离线），权重补全为真正的 TF×IDF。词云不再有 `the`/纯数字/未分词长串。
-- **一键重跑**：改多行 VALUES 批量插入（单批 500 行），**180 秒 → 4~5 秒**。
-- **可选完整版分词**：后台数据管理页有下载按钮，未下载时自动降级 portable（演示永远走 portable）。
+**2026-11-05 完成的 P0 项**（spec：`.scratch/p0-model-wiring/`）：
+- **分析器注册表**：`AnalyzerRegistry` 成为唯一装配点，按 `L0`/`L2`/`L1` 解析；两处硬编码 `new L0RuleSentimentAnalyzer()` 已清除。
+- **模型选路真的生效**：`/api/comments/analyze` 从前**完全不读** `model` 字段（选 L2 也返回 L0 的结果）。现在按请求选路，不可用则报 400 并说明原因，落库记录实际使用的分析器名。
+- **能力查询接口**：`GET /api/models/capabilities`（公开），供前端渲染按钮可用性与默认项。
+- **L2 模型已导出**：int8 99.1 MB，10 个 L2 测试从"跳过"变为实际执行。量化代价 Acc −2.21 pt / macro-F1 −2.63 pt，换 4× 体积压缩（数字见审计文档）。
+- **L2 中性判定走统一派生器**：删除硬写的 `0.2`，改由 `ThreeClassDeriver(θ)` 判定，θ 由配置给（出厂 0.2）。快照含 `posProb`/`negProb`/`theta`，θ 曲线可从快照复算而不新增接缝。
+- **后台模型状态**：展示各模型就绪状态与「全库结果由谁产生」。
 
 **未完成**：
-- L2 ONNX 模型**未导出**（`ml/models` 不存在，4 个测试跳过）
-- L1 大模型**未接入**（需 API Key）
+- L1 大模型**未接入**（需 API Key；骨架已就绪，填 `app.analysis.model.l1.api-key` 即可）
 - **L0 Accuracy 0.7698 未达 spec 的 0.85 验收线**（瓶颈在语境消歧，不在词典规模；详见审计文档 3.1 节）
 - 「节奏」「台词」两维度覆盖率仍低于 5% 阈值，未替换
+- 评测能力（`Evaluator`/`ThetaSensitivityAnalyzer`）**没有 Controller 出口**，后台模型对比图仍是写死的旧数字
 
 详见 `docs/项目状态审计.md`。
 

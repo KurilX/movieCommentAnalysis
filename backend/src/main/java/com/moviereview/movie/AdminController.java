@@ -21,6 +21,26 @@ public class AdminController {
     private final AnalysisService analysisService;
     private final MovieService movieService;
     private final com.moviereview.keyword.HanLpModelManager modelManager;
+    private final com.moviereview.sentiment.AnalyzerRegistry analyzerRegistry;
+
+    // ========== 模型就绪状态与全库口径 ==========
+
+    /**
+     * 当前模型能力 + 全库分析结果由哪个模型产生。
+     *
+     * 后者是演示前最关键的一个数字：切换模型重跑之后，
+     * 必须能确认"库里这四千条到底是谁算的"，而不是只看界面说 L2 就绪。
+     */
+    @GetMapping("/model/capabilities")
+    public ResponseEntity<?> modelCapabilities() {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("defaultModel", analyzerRegistry.defaultKey());
+        m.put("availableModels", analyzerRegistry.availableKeys());
+        m.put("models", analyzerRegistry.capabilities());
+        // 落库分析结果实际用的分析器名（可能为 null：库还没跑过）
+        m.put("analyzedBy", analysisService.currentAnalyzerName());
+        return ResponseEntity.ok(m);
+    }
 
     // ========== 06 号工单：爬虫任务 ==========
 

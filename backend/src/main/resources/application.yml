@@ -32,6 +32,20 @@ app:
     dir: ../data
     import-enabled: true
 
+  analysis:
+    model:
+      # 默认模型：L0（无外部依赖，保证"什么都没配也能跑"）
+      # 导出 L2 模型后可改成 L2 切换演示主路径
+      default-key: L0
+      l2:
+        # 相对启动目录（backend/）解析；文件不存在则 L2 判为不可用并降级 L0
+        model-path: ../ml/models/sentiment.onnx
+        tokenizer-path: ../ml/models/tokenizer
+      l1:
+        # 留空即"未接入"，不报错。填入 DashScope API Key 即可启用
+        api-key: ""
+        endpoint: ""
+
 # Redis 自动配置排除（开发机不需要 Redis）
 # spec 决策：Redis 只做缓存与爬虫任务状态，用 MySQL 表替代同样有效
 spring.autoconfigure.exclude:

@@ -1,5 +1,11 @@
-# ONNX 导出依赖
-# 若 transformers 5.x 破坏 optimum 导出，改为 "transformers<5"
+# ONNX export dependencies.
+#
+# NOTE: keep this file ASCII-only. pip decodes requirements files with the
+# system locale codec; on a zh-CN Windows box that is GBK, and any UTF-8
+# Chinese comment makes pip abort with UnicodeDecodeError before it resolves
+# a single package. The Chinese explanation lives in README.md.
+#
+# If transformers 5.x breaks optimum export, pin: pip install "transformers<5"
 transformers>=4.40,<6
 optimum>=1.20
 onnxruntime>=1.31

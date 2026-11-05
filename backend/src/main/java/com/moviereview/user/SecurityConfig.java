@@ -46,6 +46,8 @@ public class SecurityConfig {
                 // 公开接口
                 .requestMatchers("/api/auth/register", "/api/auth/login").permitAll()
                 .requestMatchers("/api/movies/**").permitAll()
+                // 模型能力查询：提交页登录前就要渲染各模型按钮的可用状态
+                .requestMatchers("/api/models/**").permitAll()
                 .requestMatchers("/actuator/health").permitAll()
                 .requestMatchers("/", "/static/**", "/assets/**", "/*.js", "/*.css", "/*.html").permitAll()
                 // 管理员接口

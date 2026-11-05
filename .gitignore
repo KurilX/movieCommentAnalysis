@@ -19,6 +19,8 @@ node_modules/
 test-results/
 playwright-report/
 .playwright/
+# 验证脚本产出的截图（回归临时产物，不进 Git；正式截图在 docs/screenshots/）
+frontend/screenshots/
 
 # 临时验证产物
 scripts/*.log
@@ -42,10 +44,14 @@ Thumbs.db
 # data/sql/*.sql
 
 # Model files (large binary)
+# 整个 ml/models/ 都不进 Git：除了 .onnx，还会有 .onnx.data（外部权重，实测 409 MB）、
+# 量化中间产物，以及 _src/ 下拼出来的原始模型。逐个后缀列容易漏，直接整目录忽略。
+ml/models/
 ml/**/*.onnx
 ml/**/*.bin
 ml/**/*.pt
 ml/**/*.safetensors
+ml/**/onnx.data
 
 # HanLP 完整版数据包（几百 MB，由后台按钮按需下载，不进 Git）
 backend/hanlp-data/

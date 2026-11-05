@@ -15,21 +15,40 @@
         show-word-limit
       />
 
-      <!-- 模型选择 -->
+      <!-- 模型选择：可用性来自后端，不在前端硬编码 -->
       <div class="model-selector">
         <span>分析方案：</span>
-        <el-radio-group v-model="selectedModel">
-          <el-radio-button label="L0">L0 规则引擎</el-radio-button>
-          <el-radio-button label="L2">L2 本地模型</el-radio-button>
-          <el-radio-button label="L1">L1 大模型</el-radio-button>
+        <el-radio-group v-model="selectedModel" :disabled="capabilitiesLoading">
+          <el-radio-button
+            v-for="m in models"
+            :key="m.key"
+            :label="m.key"
+            :disabled="!m.available"
+          >
+            <span :title="m.available ? '' : m.reason">
+              {{ modelLabel(m) }}
+            </span>
+            <el-tag v-if="!m.available" size="small" type="info" class="unavailable-tag">
+              不可用
+            </el-tag>
+          </el-radio-button>
         </el-radio-group>
       </div>
+
+      <!-- 不可用原因就地说明，而不是让人点灰按钮猜 -->
+      <el-alert
+        v-if="selectedCapability && !selectedCapability.available"
+        type="info"
+        :closable="false"
+        :title="`${selectedModel} 当前不可用：${selectedCapability.reason}`"
+        class="reason-alert"
+      />
 
       <el-button
         type="primary"
         :loading="analyzing"
         @click="handleAnalyze"
-        :disabled="!commentText.trim()"
+        :disabled="!commentText.trim() || !selectedCapability?.available"
       >
         开始分析
       </el-button>
@@ -37,7 +56,12 @@
 
     <!-- 分析结果 -->
     <el-card v-if="result" class="result-card">
-      <template #header>分析结果</template>
+      <template #header>
+        分析结果
+        <el-tag v-if="result.analyzerName" size="small" class="analyzer-tag">
+          {{ result.analyzerName }}
+        </el-tag>
+      </template>
 
       <!-- 整体情感 -->
       <div class="polarity-result">
@@ -104,14 +128,30 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
-import { commentApi } from '../api'
+import { ref, computed, onMounted } from 'vue'
+import { ElMessage } from 'element-plus'
+import { commentApi, modelApi } from '../api'
 
 const commentText = ref('')
-const selectedModel = ref('L2')
+// 默认选中项来自后端，不在前端写死一个可能不存在的模型
+const selectedModel = ref(null)
+const models = ref([])
+const capabilitiesLoading = ref(true)
 const analyzing = ref(false)
 const result = ref(null)
 const llmResult = ref(null)
+
+const LABELS = {
+  L0: 'L0 规则引擎',
+  L2: 'L2 本地模型',
+  L1: 'L1 大模型'
+}
+
+const modelLabel = (m) => LABELS[m.key] || m.name || m.key
+
+const selectedCapability = computed(
+  () => models.value.find(m => m.key === selectedModel.value) || null
+)
 
 const aspectTableData = computed(() => {
   if (!result.value?.aspects) return []
@@ -123,25 +163,50 @@ const aspectTableData = computed(() => {
   }))
 })
 
+const loadCapabilities = async () => {
+  capabilitiesLoading.value = true
+  try {
+    const { data } = await modelApi.capabilities()
+    models.value = data.models || []
+    // 默认模型也可能不可用（比如配置成 L2 但模型没导出），此时回落到第一个可用的
+    const preferred = models.value.find(
+      m => m.key === data.defaultModel && m.available
+    )
+    const fallback = models.value.find(m => m.available)
+    selectedModel.value = (preferred || fallback || models.value[0])?.key || null
+  } catch (e) {
+    console.error('加载模型能力失败', e)
+    // 兜底：至少让 L0 能用，保证页面不是死的
+    models.value = [{ key: 'L0', name: 'L0-rule', available: true, reason: null }]
+    selectedModel.value = 'L0'
+  } finally {
+    capabilitiesLoading.value = false
+  }
+}
+
 const handleAnalyze = async () => {
   analyzing.value = true
   result.value = null
   llmResult.value = null
 
   try {
-    // 同步分析（L0/L2）
     const { data } = await commentApi.submit({
       text: commentText.value,
       model: selectedModel.value
     })
     result.value = data.result
 
-    // 如果选了 L1，异步补结果
     if (selectedModel.value === 'L1') {
       pollLlmResult(data.taskId)
     }
   } catch (e) {
-    console.error('分析失败', e)
+    const reason = e.response?.data?.error
+    if (reason) {
+      ElMessage.error(reason)
+    } else {
+      console.error('分析失败', e)
+      ElMessage.error('分析失败，请稍后重试')
+    }
   } finally {
     analyzing.value = false
   }
@@ -161,7 +226,7 @@ const pollLlmResult = async (taskId) => {
     } catch (e) {
       console.error('轮询失败', e)
     }
-    if (attempts > 10) clearInterval(timer) // 最多轮询 5 秒
+    if (attempts > 10) clearInterval(timer)
   }, 500)
 }
 
@@ -180,12 +245,17 @@ const getPolarityLabel = (p) => {
     default: return '中性'
   }
 }
+
+onMounted(loadCapabilities)
 </script>
 
 <style scoped>
 .submit-page { padding: 20px; max-width: 800px; margin: 0 auto; }
-.model-selector { margin: 15px 0; display: flex; align-items: center; gap: 10px; }
+.model-selector { margin: 15px 0; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.unavailable-tag { margin-left: 4px; }
+.reason-alert { margin-bottom: 12px; }
 .result-card { margin-top: 20px; }
+.analyzer-tag { margin-left: 8px; }
 .polarity-result { display: flex; align-items: center; gap: 15px; margin-bottom: 20px; }
 .confidence { font-size: 18px; color: #606266; }
 .trigger-section { margin-bottom: 20px; }

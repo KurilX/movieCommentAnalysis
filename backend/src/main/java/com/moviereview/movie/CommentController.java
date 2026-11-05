@@ -2,11 +2,11 @@ package com.moviereview.movie;
 
 import com.moviereview.aspect.AspectAnalyzer;
 import com.moviereview.aspect.AspectResult;
-import com.moviereview.aspect.RuleBasedAspectAnalyzer;
 import com.moviereview.sentiment.AnalysisResult;
-import com.moviereview.sentiment.L0RuleSentimentAnalyzer;
+import com.moviereview.sentiment.AnalyzerRegistry;
 import com.moviereview.sentiment.SentimentAnalyzer;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
@@ -23,6 +23,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 提交评论 → 实时分析 → 落库。
  * 实时执行（不走预计算），这是答辩现场唯一有交互冲击力的环节。
  */
+@Slf4j
 @RestController
 @RequestMapping("/api/comments")
 @RequiredArgsConstructor
@@ -32,8 +33,14 @@ public class CommentController {
     private final AnalysisService analysisService;
     private final MovieMapper movieMapper;
 
-    private final SentimentAnalyzer analyzer = new L0RuleSentimentAnalyzer();
-    private final AspectAnalyzer aspectAnalyzer = new RuleBasedAspectAnalyzer(new L0RuleSentimentAnalyzer());
+    /**
+     * 分析器注册表。
+     *
+     * 这里以前是 {@code new L0RuleSentimentAnalyzer()}，而且请求体的 {@code model}
+     * 字段**从来没被读过** —— 前端选 L2、选 L1，拿回来的都是 L0 的结果，
+     * 响应里还写着 "L0-rule"。这正是本工单要修的东西。
+     */
+    private final AnalyzerRegistry analyzerRegistry;
 
     /** 未指定电影的评论归到这里（保证一定落库，不丢数据）。 */
     static final String UNCLASSIFIED_MOVIE = "M_unclassified";
@@ -59,6 +66,7 @@ public class CommentController {
     public ResponseEntity<?> analyze(@RequestBody Map<String, Object> body) {
         String text = body.get("text") == null ? null : String.valueOf(body.get("text"));
         String movieId = body.get("movieId") == null ? null : String.valueOf(body.get("movieId"));
+        String modelKey = body.get("model") == null ? null : String.valueOf(body.get("model"));
 
         if (text == null || text.isBlank()) {
             return ResponseEntity.badRequest().body(Map.of("error", "评论文本不能为空"));
@@ -67,8 +75,21 @@ public class CommentController {
             return ResponseEntity.badRequest().body(Map.of("error", "评论不能超过 500 字"));
         }
 
-        // 实时分析
-        AnalysisResult result = analyzer.analyze(text);
+        // 真的按请求的模型选路。不可用就报错 —— 绝不静默换成 L0 顶替。
+        SentimentAnalyzer analyzer;
+        AspectAnalyzer aspectAnalyzer;
+        try {
+            analyzer = analyzerRegistry.resolve(modelKey);
+            aspectAnalyzer = analyzerRegistry.aspectAnalyzer(modelKey);
+        } catch (com.moviereview.sentiment.UnknownModelException e) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "error", e.getMessage(),
+                    "supportedModels", analyzerRegistry.supportedKeys()));
+        } catch (com.moviereview.sentiment.ModelUnavailableException e) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "error", e.getMessage(),
+                    "availableModels", analyzerRegistry.availableKeys()));
+        }
 
         // 落库：没有 movieId 时归到"未分类"电影，保证提交的评论一定被持久化
         String targetMovie = (movieId == null || movieId.isBlank()) ? UNCLASSIFIED_MOVIE : movieId;
@@ -82,10 +103,15 @@ public class CommentController {
         c.setLikeCount(0);
         c.setCreatedAt(LocalDateTime.now());
         commentMapper.insert(c);
-        analysisService.analyzeAndSave(c);
+
+        // 一次算完，既落库又回传。从前这里先调 analyzer.analyze() 生成响应、
+        // 再调 analyzeAndSave() 落库（内部又跑一遍），一条提交付两次模型开销。
+        // 现在响应里的极性与落库的极性必然是同一次计算的结果，不会出现两处不一致。
+        AnalysisService.AnalysisOutcome outcome = analysisService.analyzeAndSave(c,
+                modelKey == null || modelKey.isBlank() ? analyzerRegistry.defaultKey() : modelKey);
 
         String taskId = UUID.randomUUID().toString();
-        Map<String, Object> payload = toPayload(result, text);
+        Map<String, Object> payload = toPayload(outcome, text);
         asyncResults.put(taskId, payload);
 
         Map<String, Object> response = new LinkedHashMap<>();
@@ -106,16 +132,20 @@ public class CommentController {
         return ResponseEntity.ok(Map.of("result", cached));
     }
 
-    private Map<String, Object> toPayload(AnalysisResult result, String text) {
+    private Map<String, Object> toPayload(AnalysisService.AnalysisOutcome outcome, String text) {
+        AnalysisResult result = outcome.result();
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("text", text);
         payload.put("polarity", result.polarity().name());
         payload.put("confidence", result.confidence());
         payload.put("triggerWords", result.triggerWords());
-        payload.put("analyzerName", analyzer.name());
+        // 实际使用者的名字，不是"我们打算用的那个"
+        payload.put("analyzerName", outcome.analyzerName());
+        payload.put("llmAvailable", analyzerRegistry.llmAvailable());
 
+        // 直接复用落库时算出的方面结果，不再重跑一遍
         Map<String, Object> aspects = new LinkedHashMap<>();
-        for (Map.Entry<String, AspectResult> e : aspectAnalyzer.analyze(text).entrySet()) {
+        for (Map.Entry<String, AspectResult> e : outcome.aspects().entrySet()) {
             AspectResult ar = e.getValue();
             Map<String, Object> a = new LinkedHashMap<>();
             a.put("mentioned", ar.mentioned());

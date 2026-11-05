@@ -54,6 +54,12 @@ export const commentApi = {
   pollResult: (taskId) => api.get(`/comments/result/${taskId}`)
 }
 
+// 模型能力 API（公开，无需登录）
+// 提交页在登录前就要知道哪些模型可用，所以这个接口必须公开
+export const modelApi = {
+  capabilities: () => api.get('/models/capabilities')
+}
+
 // 收藏 API（需要登录；状态查询用 silent，未登录时不跳转）
 export const favoriteApi = {
   add: (movieId) => api.post(`/favorites/${movieId}`),
@@ -70,6 +76,8 @@ export const adminApi = {
   triggerCrawler: (data) => api.post('/admin/crawler/trigger', data),
   rerunAll: () => api.post('/admin/analysis/rerun-all'),
   overview: () => api.get('/admin/overview'),
+  // 模型管理：能力/就绪状态与全库分析口径
+  modelCapabilities: () => api.get('/admin/model/capabilities'),
   // 完整版分词模型（可选增强，未下载时自动降级 portable）
   // 下载改为后端异步执行，接口立即返回，因此不需要超长 timeout
   modelStatus: () => api.get('/admin/model/status'),

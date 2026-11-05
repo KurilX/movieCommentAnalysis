@@ -10,6 +10,35 @@
     </el-card>
 
     <el-card class="model-card">
+      <template #header>分析模型（情感判定用）</template>
+      <el-table :data="analysisModels" stripe size="small">
+        <el-table-column prop="key" label="标识" width="80" />
+        <el-table-column prop="name" label="分析器" width="120" />
+        <el-table-column label="状态" width="120">
+          <template #default="{ row }">
+            <el-tag :type="row.available ? 'success' : 'info'" size="small">
+              {{ row.available ? '可用' : '不可用' }}
+            </el-tag>
+            <el-tag v-if="row.isDefault" type="warning" size="small" style="margin-left: 4px">
+              默认
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="说明">
+          <template #default="{ row }">
+            <span v-if="row.available" class="ok-note">就绪</span>
+            <span v-else class="model-error">{{ row.reason }}</span>
+          </template>
+        </el-table-column>
+      </el-table>
+      <p class="model-note">
+        全库分析结果当前由
+        <strong>{{ analyzedBy || '（尚未分析）' }}</strong>
+        产生。切换默认模型后需重新「一键重跑全库」，否则详情页仍是旧模型的结果。
+      </p>
+    </el-card>
+
+    <el-card class="model-card">
       <template #header>分词模型（关键词提取用）</template>
       <div class="model-row">
         <span class="model-label">当前生效：</span>
@@ -73,6 +102,10 @@ const activeTokenizer = ref('hanlp-portable')
 const downloading = ref(false)
 const modelError = ref(null)
 
+// 分析模型状态（情感判定用，与上面的分词模型是两回事）
+const analysisModels = ref([])
+const analyzedBy = ref(null)
+
 const stateLabel = computed(() => ({
   NOT_DOWNLOADED: '未下载',
   DOWNLOADING: '下载中',
@@ -110,6 +143,17 @@ const loadModelStatus = async () => {
     modelError.value = data.error || null
   } catch (e) {
     console.error('加载模型状态失败', e)
+  }
+}
+
+// 分析模型：谁可用、全库结果由谁产生
+const loadAnalysisModels = async () => {
+  try {
+    const { data } = await adminApi.modelCapabilities()
+    analysisModels.value = data.models || []
+    analyzedBy.value = data.analyzedBy || null
+  } catch (e) {
+    console.error('加载分析模型状态失败', e)
   }
 }
 
@@ -166,6 +210,8 @@ const rerunAll = async () => {
   try {
     const { data } = await adminApi.rerunAll()
     ElMessage.success(`重跑完成，共 ${data.count} 条评论`)
+    // 重跑后口径可能变了（换了默认模型），刷新展示
+    await loadAnalysisModels()
   } catch (e) {
     ElMessage.error('重跑失败：' + (e.response?.data?.error || e.message))
   } finally {
@@ -178,6 +224,7 @@ const viewDetail = (id) => router.push(`/movie/${id}`)
 onMounted(() => {
   loadMovies()
   loadModelStatus()
+  loadAnalysisModels()
 })
 </script>
 
@@ -190,5 +237,6 @@ onMounted(() => {
 .model-label { color: #606266; font-size: 13px; }
 .download-btn { margin-left: 20px; }
 .model-note { margin: 12px 0 0; color: #909399; font-size: 13px; line-height: 1.6; }
-.model-error { margin: 8px 0 0; color: #f56c6c; font-size: 13px; }
+.model-error { margin: 0; color: #f56c6c; font-size: 13px; }
+.ok-note { color: #67c23a; font-size: 13px; }
 </style>

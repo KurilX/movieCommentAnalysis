@@ -4,11 +4,10 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.moviereview.aspect.AspectAnalyzer;
 import com.moviereview.aspect.AspectResult;
-import com.moviereview.aspect.RuleBasedAspectAnalyzer;
 import com.moviereview.keyword.Keyword;
 import com.moviereview.keyword.TfIdfKeywordExtractor;
 import com.moviereview.sentiment.AnalysisResult;
-import com.moviereview.sentiment.L0RuleSentimentAnalyzer;
+import com.moviereview.sentiment.AnalyzerRegistry;
 import com.moviereview.sentiment.SentimentAnalyzer;
 import com.moviereview.sentiment.SentimentPolarity;
 import lombok.RequiredArgsConstructor;
@@ -33,8 +32,14 @@ public class AnalysisService {
     private final CommentAspectMapper aspectMapper;
     private final ObjectMapper objectMapper;
 
-    private final SentimentAnalyzer analyzer = new L0RuleSentimentAnalyzer();
-    private final AspectAnalyzer aspectAnalyzer = new RuleBasedAspectAnalyzer(new L0RuleSentimentAnalyzer());
+    /**
+     * 分析器注册表 —— 全系统唯一的模型装配点。
+     *
+     * 在此之前这里是 {@code new L0RuleSentimentAnalyzer()}，
+     * 于是"多模型"只存在于界面上：前端有 L2/L1 按钮，后端永远跑 L0。
+     */
+    private final AnalyzerRegistry analyzerRegistry;
+
     private final TfIdfKeywordExtractor keywordExtractor = new TfIdfKeywordExtractor();
 
     /**
@@ -74,6 +79,12 @@ public class AnalysisService {
         analysisMapper.delete(null);
         aspectMapper.delete(null);
 
+        // 重跑与实时提交共用同一套选路，避免两条路径用不同模型、口径分裂
+        String modelKey = analyzerRegistry.defaultKey();
+        SentimentAnalyzer analyzer = analyzerRegistry.resolve(modelKey);
+        AspectAnalyzer aspectAnalyzer = analyzerRegistry.aspectAnalyzer(modelKey);
+        log.info("全库重跑使用模型：{}", analyzer.name());
+
         List<CommentEntity> comments = commentMapper.selectList(null);
 
         List<CommentAnalysis> analysisBuf = new ArrayList<>(BATCH_SIZE);
@@ -81,7 +92,7 @@ public class AnalysisService {
         int done = 0;
 
         for (CommentEntity c : comments) {
-            Computed computed = compute(c);
+            Computed computed = compute(c, analyzer, aspectAnalyzer);
             analysisBuf.add(toAnalysisRow(computed));
             aspectBuf.addAll(toAspectRows(computed));
 
@@ -114,14 +125,15 @@ public class AnalysisService {
 
     /** 单条评论的分析产物（纯内存，尚未落库）。 */
     private record Computed(long commentId, AnalysisResult result, long elapsedMs,
-                            Map<String, AspectResult> aspects) {}
+                            String analyzerName, Map<String, AspectResult> aspects) {}
 
     /** 跑分析器，纯内存计算，不碰数据库。 */
-    private Computed compute(CommentEntity comment) {
+    private Computed compute(CommentEntity comment, SentimentAnalyzer analyzer,
+                             AspectAnalyzer aspectAnalyzer) {
         long start = System.currentTimeMillis();
         AnalysisResult result = analyzer.analyze(comment.getText());
         long elapsed = System.currentTimeMillis() - start;
-        return new Computed(comment.getId(), result, elapsed,
+        return new Computed(comment.getId(), result, elapsed, analyzer.name(),
                 aspectAnalyzer.analyze(comment.getText()));
     }
 
@@ -131,7 +143,8 @@ public class AnalysisService {
         ca.setPolarity(computed.result().polarity().name());
         ca.setConfidence(computed.result().confidence());
         ca.setTriggerWords(toJson(computed.result().triggerWords()));
-        ca.setAnalyzerName(analyzer.name());
+        // 记录**实际使用**的分析器名，而不是"我们打算用的那个"
+        ca.setAnalyzerName(computed.analyzerName());
         ca.setRawJson(computed.result().rawJson());
         ca.setElapsedMs(computed.elapsedMs());
         ca.setCreatedAt(LocalDateTime.now());
@@ -159,19 +172,55 @@ public class AnalysisService {
     }
 
     /** 对一条评论做分析并落库（覆盖已有结果）。单条路径，不做批量。 */
-    public AnalysisResult analyzeAndSave(CommentEntity comment) {
+    public AnalysisOutcome analyzeAndSave(CommentEntity comment) {
+        return analyzeAndSave(comment, analyzerRegistry.defaultKey());
+    }
+
+    /**
+     * 一条评论分析并落库后的完整产物。
+     *
+     * 为什么要返回整个 outcome 而不是只返回 {@code AnalysisResult}：
+     * 控制器既要把极性/置信度回给前端，也要把**同一份**方面分析结果一起回传。
+     * 从前控制器自己先跑一遍 analyze、再调这里落库（内部又跑一遍），
+     * 一条评论提交要付两次模型开销 —— L2 是 ONNX 推理，这个浪费是实打实的。
+     * 现在一次算完、既落库又回传。
+     *
+     * @param analyzerName 实际使用的分析器名（不是"打算用的那个"）
+     */
+    public record AnalysisOutcome(AnalysisResult result, String analyzerName,
+                                  Map<String, AspectResult> aspects) {}
+
+    /**
+     * 对一条评论做分析并落库，用指定的模型。
+     *
+     * @param modelKey 模型标识；不可用时抛 {@link com.moviereview.sentiment.ModelUnavailableException}
+     */
+    public AnalysisOutcome analyzeAndSave(CommentEntity comment, String modelKey) {
+        // 先解析模型：模型不可用时不该留下任何半截数据
+        SentimentAnalyzer analyzer = analyzerRegistry.resolve(modelKey);
+        AspectAnalyzer aspectAnalyzer = analyzerRegistry.aspectAnalyzer(modelKey);
+
         // 清掉该评论的旧结果（保证幂等）
         analysisMapper.delete(new LambdaQueryWrapper<CommentAnalysis>()
                 .eq(CommentAnalysis::getCommentId, comment.getId()));
         aspectMapper.delete(new LambdaQueryWrapper<CommentAspect>()
                 .eq(CommentAspect::getCommentId, comment.getId()));
 
-        Computed computed = compute(comment);
+        Computed computed = compute(comment, analyzer, aspectAnalyzer);
         analysisMapper.insert(toAnalysisRow(computed));
         for (CommentAspect cas : toAspectRows(computed)) {
             aspectMapper.insert(cas);
         }
-        return computed.result();
+        return new AnalysisOutcome(computed.result(), computed.analyzerName(), computed.aspects());
+    }
+
+    /** 当前全库分析结果由哪个模型产生（取最近一条落库记录）。 */
+    public String currentAnalyzerName() {
+        List<CommentAnalysis> rows = analysisMapper.selectList(
+                new LambdaQueryWrapper<CommentAnalysis>()
+                        .orderByDesc(CommentAnalysis::getId)
+                        .last("LIMIT 1"));
+        return rows.isEmpty() ? null : rows.get(0).getAnalyzerName();
     }
 
     // ========== 电影级聚合（详情页用） ==========

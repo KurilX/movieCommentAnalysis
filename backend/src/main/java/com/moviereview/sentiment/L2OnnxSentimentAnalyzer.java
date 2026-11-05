@@ -29,19 +29,38 @@ public class L2OnnxSentimentAnalyzer implements SentimentAnalyzer {
     private final HuggingFaceTokenizer tokenizer;
 
     /**
-     * 加载 ONNX 模型与 tokenizer。
+     * 三分类派生器 —— 中性判定走全系统统一实现（创新点 2）。
+     *
+     * 从前这里硬写 {@code Math.abs(posProb - negProb) < 0.2}，
+     * 于是"置信度间隔法"在系统里只发生在 L0 的规则里，跟深度模型毫无关系，
+     * θ 敏感性曲线也无从谈起。现在 θ 由配置注入，出厂 0.2 保持原行为。
+     */
+    private final ThreeClassDeriver deriver;
+
+    /**
+     * 加载 ONNX 模型与 tokenizer（出厂 θ = 0.2）。
      *
      * @param modelPath     ONNX 模型文件路径（如 ml/models/sentiment.onnx）
      * @param tokenizerPath tokenizer 目录路径（如 ml/models/tokenizer）
      * @throws IllegalArgumentException 当任一路径不存在
      */
     public L2OnnxSentimentAnalyzer(Path modelPath, Path tokenizerPath) {
+        this(modelPath, tokenizerPath, 0.2);
+    }
+
+    /**
+     * 加载 ONNX 模型与 tokenizer，指定中性阈值 θ。
+     *
+     * @param theta 中性阈值（0.05–0.50 常用区间）
+     */
+    public L2OnnxSentimentAnalyzer(Path modelPath, Path tokenizerPath, double theta) {
         if (modelPath == null || !Files.exists(modelPath)) {
             throw new IllegalArgumentException("ONNX 模型文件不存在: " + modelPath);
         }
         if (tokenizerPath == null || !Files.isDirectory(tokenizerPath)) {
             throw new IllegalArgumentException("tokenizer 目录不存在: " + tokenizerPath);
         }
+        this.deriver = new ThreeClassDeriver(theta);
         try {
             this.env = OrtEnvironment.getEnvironment();
             OrtSession.SessionOptions opts = new OrtSession.SessionOptions();
@@ -51,6 +70,11 @@ public class L2OnnxSentimentAnalyzer implements SentimentAnalyzer {
         } catch (Exception e) {
             throw new IllegalStateException("加载 ONNX 模型失败: " + e.getMessage(), e);
         }
+    }
+
+    /** 当前使用的中性阈值 θ。 */
+    public double theta() {
+        return deriver.theta();
     }
 
     @Override
@@ -85,17 +109,15 @@ public class L2OnnxSentimentAnalyzer implements SentimentAnalyzer {
                 double negProb = scores[0];
                 double posProb = scores.length > 1 ? scores[1] : 1 - scores[0];
 
-                SentimentPolarity polarity;
+                // 中性判定走全系统统一的置信度间隔派生器（创新点 2），
+                // 不再在分析器里硬写阈值 —— θ 由配置给，网格搜索时只改配置。
+                SentimentPolarity polarity = deriver.derive(posProb, negProb);
                 double confidence;
-                if (Math.abs(posProb - negProb) < 0.2) {
-                    // 置信度间隔法：差距过小 → 中性
-                    polarity = SentimentPolarity.NEUTRAL;
+                if (polarity == SentimentPolarity.NEUTRAL) {
                     confidence = 0.5;
-                } else if (posProb > negProb) {
-                    polarity = SentimentPolarity.POSITIVE;
+                } else if (polarity == SentimentPolarity.POSITIVE) {
                     confidence = posProb;
                 } else {
-                    polarity = SentimentPolarity.NEGATIVE;
                     confidence = negProb;
                 }
 
@@ -107,6 +129,7 @@ public class L2OnnxSentimentAnalyzer implements SentimentAnalyzer {
 
                 String rawJson = "{\"polarity\":\"" + polarity + "\",\"confidence\":" + confidence
                         + ",\"posProb\":" + posProb + ",\"negProb\":" + negProb
+                        + ",\"theta\":" + deriver.theta()
                         + ",\"analyzer\":\"L2-onnx\"}";
 
                 return new AnalysisResult(polarity, confidence, new ArrayList<>(), aspects, rawJson);

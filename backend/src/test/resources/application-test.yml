@@ -16,6 +16,24 @@ app:
     dir: ./nonexistent-test-data
     import-enabled: false
 
+  analysis:
+    model:
+      default-key: L0
+      l2:
+        # ⚠️ 测试环境显式指向不存在的路径，让"L2 不可用"成为**确定性前提**。
+        #
+        # 这里不能留空或指向真实路径：导出过模型的机器上 L2 就是可用的，
+        # 于是"不可用时必须报错"这类断言会时绿时红 —— 测的其实是
+        # "你机器上导没导出模型"，不是代码行为。
+        #
+        # 需要验证 L2 真实推理的测试，自行用 @EnabledIf 探到模型后单独构造分析器。
+        model-path: ./nonexistent-test-models/sentiment.onnx
+        tokenizer-path: ./nonexistent-test-models/tokenizer
+        theta: 0.2
+      l1:
+        api-key: ""
+        endpoint: ""
+
 mybatis-plus:
   mapper-locations: classpath*:mapper/*.xml
   type-aliases-package: com.moviereview.movie,com.moviereview.user
