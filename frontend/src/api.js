@@ -78,6 +78,14 @@ export const adminApi = {
   overview: () => api.get('/admin/overview'),
   // 模型管理：能力/就绪状态与全库分析口径
   modelCapabilities: () => api.get('/admin/model/capabilities'),
+  // 评测（论文实验章节的数据出口）
+  // 注意：L1 单条约 3.6 秒，240 条要十几分钟 —— 所以评测接口有同步/异步两条路，
+  // 页面按后端估算耗时自动选，不让用户自己判断该点哪个。
+  evalSet: () => api.get('/admin/evaluation/eval-set'),
+  evalCompare: (data) => api.post('/admin/evaluation/compare', data),
+  evalCompareAsync: (data) => api.post('/admin/evaluation/compare-async', data),
+  evalJob: (taskId) => api.get(`/admin/evaluation/job/${taskId}`),
+  evalTheta: (data) => api.post('/admin/evaluation/theta', data),
   // 完整版分词模型（可选增强，未下载时自动降级 portable）
   // 下载改为后端异步执行，接口立即返回，因此不需要超长 timeout
   modelStatus: () => api.get('/admin/model/status'),

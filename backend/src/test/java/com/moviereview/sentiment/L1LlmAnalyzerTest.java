@@ -140,4 +140,75 @@ class L1LlmAnalyzerTest {
         assertNotNull(r.polarity());
         assertFalse(r.rawJson().isBlank());
     }
+
+    // ========== 解析容错（不联网，也不跳过） ==========
+    //
+    // 这一组守的是"全量评测被一条坏输出打挂"那个真实故障：
+    // 240 条跑下来，模型必然会有几条输出被 max_tokens 截断。
+
+    /** 造一个只用于解析测试的分析器（不会真的发请求）。 */
+    private L1LlmAnalyzer parserOnly() {
+        return new L1LlmAnalyzer("k", "http://127.0.0.1:1/v1/chat/completions", "m",
+                Duration.ofMillis(100));
+    }
+
+    private String wrap(String content) {
+        // 模拟 OpenAI 协议响应外壳
+        String esc = content.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n");
+        return "{\"choices\":[{\"message\":{\"content\":\"" + esc + "\"}}]}";
+    }
+
+    @Test
+    @DisplayName("解析 - 正常 JSON 六维都读出来")
+    void parse_normalJson() throws Exception {
+        String content = "{\"polarity\":\"NEGATIVE\",\"confidence\":0.8,"
+                + "\"aspects\":{\"剧情\":\"NEGATIVE\",\"演技\":\"POSITIVE\","
+                + "\"画面特效\":\"UNMENTIONED\",\"配乐音效\":\"UNMENTIONED\","
+                + "\"节奏\":\"UNMENTIONED\",\"台词\":\"UNMENTIONED\"}}";
+        AnalysisResult r = parserOnly().parseResponse(wrap(content));
+        assertEquals(SentimentPolarity.NEGATIVE, r.polarity());
+        assertEquals(0.8, r.confidence(), 1e-9);
+        assertEquals(SentimentPolarity.NEGATIVE, r.aspects().get("剧情").polarity());
+        assertEquals(SentimentPolarity.POSITIVE, r.aspects().get("演技").polarity());
+        assertEquals(0, r.aspects().get("台词").sampleCount(), "UNMENTIONED 应为未提及");
+    }
+
+    @Test
+    @DisplayName("解析 - 被 max_tokens 截断的 JSON 也能抢救出极性（不让整批判测崩掉）")
+    void parse_truncatedJson_salvages() throws Exception {
+        // 真实故障原文：最后一个字符串没有闭合引号
+        String content = "{\"polarity\":\"NEUTRAL\",\"confidence\":0.55,"
+                + "\"aspects\":{\"剧情\":\"NEUTRAL\",\"演技\":\"UNMENTIONED\","
+                + "\"画面特效\":\"UNMENTIONED\",\"配乐音效\":\"UNMENTIONED\","
+                + "\"节奏\":\"UNMENTIONED\",\"台词\":\"NEUTRAL";
+        AnalysisResult r = parserOnly().parseResponse(wrap(content));
+        assertEquals(SentimentPolarity.NEUTRAL, r.polarity(), "抢救出的极性必须正确");
+        assertEquals(0.55, r.confidence(), 1e-9);
+        assertTrue(r.rawJson().contains("\"degraded\":true"), "应标记为降级结果，实际：" + r.rawJson());
+        // 截断点之前能读到的方面应该保住
+        assertEquals(SentimentPolarity.NEUTRAL, r.aspects().get("剧情").polarity());
+    }
+
+    @Test
+    @DisplayName("解析 - 连 polarity 都抠不出来时明确失败，不猜一个极性")
+    void parse_unrecoverable_throws() {
+        String content = "抱歉，我无法判断这条评论的情感倾向。";
+        assertThrows(IllegalStateException.class,
+                () -> parserOnly().parseResponse(wrap(content)));
+    }
+
+    @Test
+    @DisplayName("解析 - 被 markdown 代码块包裹时能剥壳")
+    void parse_markdownWrapped() throws Exception {
+        String content = "```json\n{\"polarity\":\"POSITIVE\",\"confidence\":0.9}\n```";
+        AnalysisResult r = parserOnly().parseResponse(wrap(content));
+        assertEquals(SentimentPolarity.POSITIVE, r.polarity());
+    }
+
+    @Test
+    @DisplayName("解析 - 响应缺 choices[0].message.content 时给出可诊断的错误")
+    void parse_missingContent_throws() {
+        assertThrows(IllegalStateException.class,
+                () -> parserOnly().parseResponse("{\"error\":\"rate limited\"}"));
+    }
 }

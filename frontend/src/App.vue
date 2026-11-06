@@ -6,6 +6,7 @@
         <el-menu-item index="/submit">评论分析</el-menu-item>
         <el-menu-item index="/login">登录</el-menu-item>
         <el-menu-item index="/admin">管理后台</el-menu-item>
+        <el-menu-item index="/admin/evaluation">评测</el-menu-item>
       </el-menu>
     </el-header>
     <el-main>

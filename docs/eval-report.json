@@ -1,0 +1,94 @@
+{
+    "sampleCount":  240,
+    "models":  [
+                   {
+                       "model":  "L0-rule",
+                       "accuracy":  0.5417,
+                       "macroPrecision":  0.4886,
+                       "macroRecall":  0.4222,
+                       "macroF1":  0.4022,
+                       "elapsedMs":  18,
+                       "confusionMatrix":  {
+                                               "POSITIVE-POSITIVE":  108,
+                                               "POSITIVE-NEUTRAL":  7,
+                                               "POSITIVE-NEGATIVE":  5,
+                                               "NEUTRAL-POSITIVE":  44,
+                                               "NEUTRAL-NEUTRAL":  7,
+                                               "NEUTRAL-NEGATIVE":  9,
+                                               "NEGATIVE-POSITIVE":  41,
+                                               "NEGATIVE-NEUTRAL":  4,
+                                               "NEGATIVE-NEGATIVE":  15
+                                           },
+                       "failedCount":  0,
+                       "evaluatedCount":  240
+                   },
+                   {
+                       "model":  "L2-onnx",
+                       "accuracy":  0.525,
+                       "macroPrecision":  0.4491,
+                       "macroRecall":  0.4694,
+                       "macroF1":  0.4454,
+                       "elapsedMs":  9256,
+                       "confusionMatrix":  {
+                                               "POSITIVE-POSITIVE":  83,
+                                               "POSITIVE-NEUTRAL":  12,
+                                               "POSITIVE-NEGATIVE":  25,
+                                               "NEUTRAL-POSITIVE":  22,
+                                               "NEUTRAL-NEUTRAL":  8,
+                                               "NEUTRAL-NEGATIVE":  30,
+                                               "NEGATIVE-POSITIVE":  15,
+                                               "NEGATIVE-NEUTRAL":  10,
+                                               "NEGATIVE-NEGATIVE":  35
+                                           },
+                       "failedCount":  0,
+                       "evaluatedCount":  240
+                   },
+                   {
+                       "model":  "L1-llm",
+                       "accuracy":  0.6042,
+                       "macroPrecision":  0.5462,
+                       "macroRecall":  0.5806,
+                       "macroF1":  0.546,
+                       "elapsedMs":  640261,
+                       "confusionMatrix":  {
+                                               "POSITIVE-POSITIVE":  81,
+                                               "POSITIVE-NEUTRAL":  31,
+                                               "POSITIVE-NEGATIVE":  8,
+                                               "NEUTRAL-POSITIVE":  11,
+                                               "NEUTRAL-NEUTRAL":  12,
+                                               "NEUTRAL-NEGATIVE":  37,
+                                               "NEGATIVE-POSITIVE":  3,
+                                               "NEGATIVE-NEUTRAL":  5,
+                                               "NEGATIVE-NEGATIVE":  52
+                                           },
+                       "failedCount":  0,
+                       "evaluatedCount":  240
+                   }
+               ],
+    "agreements":  [
+                       {
+                           "modelA":  "L0-rule",
+                           "modelB":  "L2-onnx",
+                           "agreement":  0.5083,
+                           "comparableCount":  240
+                       },
+                       {
+                           "modelA":  "L0-rule",
+                           "modelB":  "L1-llm",
+                           "agreement":  0.4583,
+                           "comparableCount":  240
+                       },
+                       {
+                           "modelA":  "L2-onnx",
+                           "modelB":  "L1-llm",
+                           "agreement":  0.6167,
+                           "comparableCount":  240
+                       }
+                   ],
+    "distribution":  {
+                         "POSITIVE":  120,
+                         "NEUTRAL":  60,
+                         "NEGATIVE":  60
+                     },
+    "goldenStandardNote":  "éæ åä¸ºè±ç£æçº§æ å°ï¼4-5æ=æ­£é¢ / 3æ=ä¸­æ§ / 1-2æ=è´é¢ï¼ï¼éäººå·¥æ\u0085ææ æ³¨ãæçº§ä¸­å\u0085å«ä¸ææ¬æ\u0085ææ å\u0085³çè¯ä»·ï¼å¦å åæ¶æ¼åæä½åï¼ï¼æ\u0085ææ åºè§ä¸ºä¸çåèï¼è®ºæé¡»å¨å±éä¸èå¦å®è¯´æã"
+}

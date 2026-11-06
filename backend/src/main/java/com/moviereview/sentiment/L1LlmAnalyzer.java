@@ -29,6 +29,9 @@ import java.util.Map;
  */
 public class L1LlmAnalyzer implements SentimentAnalyzer {
 
+    private static final org.slf4j.Logger log =
+            org.slf4j.LoggerFactory.getLogger(L1LlmAnalyzer.class);
+
     /** 六个方面维度名，与 JSON 里的 aspects 键一一对应。 */
     private static final List<String> ASPECT_NAMES = List.of(
             "剧情", "演技", "画面特效", "配乐音效", "节奏", "台词");
@@ -142,9 +145,17 @@ public class L1LlmAnalyzer implements SentimentAnalyzer {
      * 解析模型响应。
      *
      * 三步：取 choices[0].message.content → 剥掉可能包裹的 markdown 代码块 → 读 JSON。
-     * 模型偶尔会把 JSON 包在 ```json ... ``` 里，直接 parse 会失败。
+     *
+     * **容错是必须的，不是可选的**：模型偶尔会把 JSON 写坏，最常见是 max_tokens
+     * 用尽导致输出被截断（最后一个字符串没有闭合引号）。单条演示时撞上的概率不大，
+     * 但跑 240 条评测时几乎必然遇到 —— 实测全量评测就因为一条这样的输出把整个任务打挂了。
+     *
+     * 策略：主解析失败时退到"逐字段抢救"，让一次坏输出只影响它自己那一条的方面细节，
+     * 而不是让整批评测失败。
      */
-    private AnalysisResult parseResponse(String body) throws Exception {
+    // 包可见（而非 private）：让测试能直接验证解析与抢救逻辑，不必起 HTTP 服务。
+    // 这不是"为了测试而放宽封装"—— 解析是这个类最容易出错、也最需要被钉住的部分。
+    AnalysisResult parseResponse(String body) throws Exception {
         JsonNode root = objectMapper.readTree(body);
         JsonNode contentNode = root.path("choices").path(0).path("message").path("content");
         if (contentNode.isMissingNode() || contentNode.asText().isBlank()) {
@@ -152,7 +163,14 @@ public class L1LlmAnalyzer implements SentimentAnalyzer {
                     "响应缺少 choices[0].message.content：" + truncate(body, 200));
         }
         String content = extractJson(contentNode.asText());
-        JsonNode parsed = objectMapper.readTree(content);
+
+        JsonNode parsed;
+        try {
+            parsed = objectMapper.readTree(content);
+        } catch (Exception broken) {
+            log.warn("L1 输出不是合法 JSON，启用字段抢救：{}", truncate(content, 120));
+            return salvage(content);
+        }
 
         SentimentPolarity polarity = parsePolarity(parsed.path("polarity").asText());
         double confidence = parsed.path("confidence").asDouble(0.5);
@@ -183,6 +201,61 @@ public class L1LlmAnalyzer implements SentimentAnalyzer {
                 + ",\"model\":\"" + model + "\",\"analyzer\":\"L1-llm\"}";
 
         return new AnalysisResult(polarity, confidence, triggerWords, aspects, rawJson);
+    }
+
+    /**
+     * 字段抢救：从被截断/写坏的 JSON 文本里尽可能抠回信息。
+     *
+     * 这是"宁可降级也要有结果"的取舍：一条评论的方面细节丢了，比整批评测崩掉好得多。
+     *
+     * 但极性不允许瞎猜 —— 抠不到 polarity 就明确失败。
+     * 返回一个猜出来的极性会直接污染指标，那比失败更糟。
+     */
+    AnalysisResult salvage(String content) {
+        java.util.regex.Pattern polarityPattern = java.util.regex.Pattern
+                .compile("\"polarity\"\\s*:\\s*\"(POSITIVE|NEUTRAL|NEGATIVE)\"");
+        var pMatcher = polarityPattern.matcher(content);
+        if (!pMatcher.find()) {
+            throw new IllegalStateException(
+                    "L1 输出既不是合法 JSON，也抠不出 polarity 字段，拒绝猜一个极性："
+                            + truncate(content, 160));
+        }
+        SentimentPolarity polarity = parsePolarity(pMatcher.group(1));
+
+        double confidence = 0.5;
+        var cMatcher = java.util.regex.Pattern
+                .compile("\"confidence\"\\s*:\\s*([0-9]*\\.?[0-9]+)").matcher(content);
+        if (cMatcher.find()) {
+            try {
+                double v = Double.parseDouble(cMatcher.group(1));
+                if (v >= 0.0 && v <= 1.0) {
+                    confidence = v;
+                }
+            } catch (NumberFormatException ignored) {
+                // 保持默认 0.5
+            }
+        }
+
+        Map<String, AnalysisResult.AspectScore> aspects = new LinkedHashMap<>();
+        for (String name : ASPECT_NAMES) {
+            var aMatcher = java.util.regex.Pattern
+                    .compile("\"" + java.util.regex.Pattern.quote(name)
+                            + "\"\\s*:\\s*\"(POSITIVE|NEUTRAL|NEGATIVE|UNMENTIONED)\"")
+                    .matcher(content);
+            if (aMatcher.find() && !"UNMENTIONED".equalsIgnoreCase(aMatcher.group(1))) {
+                aspects.put(name, new AnalysisResult.AspectScore(
+                        parsePolarity(aMatcher.group(1)), confidence, 1));
+            } else {
+                aspects.put(name, new AnalysisResult.AspectScore(
+                        SentimentPolarity.NEUTRAL, 0.0, 0));
+            }
+        }
+
+        // 快照里标注 degraded：事后能统计"有多少条是靠抢救拿回来的"。
+        // 这个比例本身就是模型输出稳定性的指标，论文里可以报。
+        String rawJson = "{\"polarity\":\"" + polarity + "\",\"confidence\":" + confidence
+                + ",\"model\":\"" + model + "\",\"analyzer\":\"L1-llm\",\"degraded\":true}";
+        return new AnalysisResult(polarity, confidence, new ArrayList<>(), aspects, rawJson);
     }
 
     /**

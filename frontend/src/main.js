@@ -14,7 +14,8 @@ const router = createRouter({
     { path: '/register', name: 'register', component: () => import('./pages/RegisterPage.vue') },
     { path: '/admin', name: 'admin-dashboard', component: () => import('./pages/admin/DashboardPage.vue') },
     { path: '/admin/crawler', name: 'admin-crawler', component: () => import('./pages/admin/CrawlerPage.vue') },
-    { path: '/admin/data', name: 'admin-data', component: () => import('./pages/admin/DataPage.vue') }
+    { path: '/admin/data', name: 'admin-data', component: () => import('./pages/admin/DataPage.vue') },
+    { path: '/admin/evaluation', name: 'admin-evaluation', component: () => import('./pages/admin/EvaluationPage.vue') }
   ]
 })
 
