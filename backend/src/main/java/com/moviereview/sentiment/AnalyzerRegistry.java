@@ -65,11 +65,41 @@ public class AnalyzerRegistry {
             @Value("${app.analysis.model.l2.tokenizer-path:../ml/models/tokenizer}") String l2TokenizerPath,
             @Value("${app.analysis.model.l2.theta:0.2}") double l2Theta,
             @Value("${app.analysis.model.l1.api-key:}") String l1ApiKey,
-            @Value("${app.analysis.model.l1.endpoint:}") String l1Endpoint) {
+            @Value("${app.analysis.model.l1.endpoint:}") String l1Endpoint,
+            @Value("${app.analysis.model.l1.model:}") String l1Model,
+            @Value("${app.analysis.model.l1.timeout-seconds:20}") int l1TimeoutSeconds) {
         this.defaultKey = defaultKey;
         probeL2(l2ModelPath, l2TokenizerPath, l2Theta);
-        probeL1(l1ApiKey, l1Endpoint);
+        probeL1(l1ApiKey, l1Endpoint, l1Model, l1TimeoutSeconds);
         log.info("分析器注册表就绪，默认模型={}，可用模型={}", defaultKey(), availableKeys());
+    }
+
+    /**
+     * L1 预热：应用启动后在后台打一次真实请求，把冷启动成本吃掉。
+     *
+     * 为什么需要：实测 L1 **首次**调用约 10.5 秒，之后稳定在 2.1–2.4 秒。
+     * 那 8 秒全是首次初始化开销（Jackson 类加载、HTTP 连接池、TLS/代理握手）。
+     * 演示时第一次点"开始分析"就卡十秒，是最容易让人以为系统挂了的时刻。
+     *
+     * 刻意用后台线程 + 吞掉异常：预热失败不能影响启动，
+     * 也不能因为预热就把 L1 判成不可用（可能只是那一瞬间网络抖了）。
+     */
+    @jakarta.annotation.PostConstruct
+    void warmUpLlm() {
+        if (l1 == null) {
+            return;
+        }
+        Thread t = new Thread(() -> {
+            long start = System.currentTimeMillis();
+            try {
+                l1.analyze("预热");
+                log.info("L1 预热完成，耗时 {} ms", System.currentTimeMillis() - start);
+            } catch (Exception e) {
+                log.warn("L1 预热失败（不影响使用，首次调用会慢一些）：{}", e.getMessage());
+            }
+        }, "l1-warmup");
+        t.setDaemon(true);   // 守护线程：不阻止 JVM 退出
+        t.start();
     }
 
     /** 当前默认模型标识（配置给了非法值时回落到 L0 并告警）。 */
@@ -214,15 +244,25 @@ public class AnalyzerRegistry {
         }
     }
 
-    private void probeL1(String apiKey, String endpoint) {
+    private void probeL1(String apiKey, String endpoint, String model, int timeoutSeconds) {
         if (apiKey == null || apiKey.isBlank()) {
-            l1UnavailableReason = "未配置 API Key（app.analysis.model.l1.api-key）";
+            l1UnavailableReason = "未配置 API Key（环境变量 LLM_API_KEY）";
+            log.info("L1 不可用：{}", l1UnavailableReason);
+            return;
+        }
+        if (endpoint == null || endpoint.isBlank()) {
+            l1UnavailableReason = "未配置 endpoint（环境变量 LLM_BASE_URL）";
+            log.info("L1 不可用：{}", l1UnavailableReason);
+            return;
+        }
+        if (model == null || model.isBlank()) {
+            l1UnavailableReason = "未配置模型名（环境变量 LLM_MODEL）";
             log.info("L1 不可用：{}", l1UnavailableReason);
             return;
         }
         try {
-            l1 = new L1LlmAnalyzer(apiKey, endpoint == null || endpoint.isBlank() ? null : endpoint);
-            log.info("L1 已接入（DashScope 兼容接口）");
+            l1 = new L1LlmAnalyzer(apiKey, endpoint, model, java.time.Duration.ofSeconds(timeoutSeconds));
+            log.info("L1 已接入：model={}，timeout={}s", model, timeoutSeconds);
         } catch (Exception e) {
             l1 = null;
             l1UnavailableReason = "初始化失败：" + e.getMessage();

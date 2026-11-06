@@ -31,8 +31,13 @@ app:
         tokenizer-path: ./nonexistent-test-models/tokenizer
         theta: 0.2
       l1:
+        # 测试环境同样固定为"未接入"，让"L1 不可用必须报错"成为确定性前提。
+        # 不能让它读环境变量：开发者机器上配了 LLM_API_KEY 就会真去调外部模型，
+        # 测试既慢又不可复现，还会把真实密钥带进 CI。
         api-key: ""
         endpoint: ""
+        model: ""
+        timeout-seconds: 20
 
 mybatis-plus:
   mapper-locations: classpath*:mapper/*.xml

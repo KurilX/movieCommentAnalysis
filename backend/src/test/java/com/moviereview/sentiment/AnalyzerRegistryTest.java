@@ -18,7 +18,7 @@ class AnalyzerRegistryTest {
     /** 造一个"什么外部模型都没有"的注册表：这是最严苛的部署环境。 */
     private AnalyzerRegistry bare() {
         return new AnalyzerRegistry("L0", "/nonexistent/sentiment.onnx",
-                "/nonexistent/tokenizer", 0.2, "", "");
+                "/nonexistent/tokenizer", 0.2, "", "", "", 20);
     }
 
     @Test
@@ -83,7 +83,7 @@ class AnalyzerRegistryTest {
     @DisplayName("默认模型可以是 L2，配置被认作 default")
     void defaultKey_canBeL2() {
         AnalyzerRegistry registry = new AnalyzerRegistry("L2", "/nonexistent/x.onnx",
-                "/nonexistent/tok", 0.2, "", "");
+                "/nonexistent/tok", 0.2, "", "", "", 20);
         assertEquals("L2", registry.defaultKey());
         assertTrue(registry.capabilityMap().get(AnalyzerRegistry.L2).isDefault());
         // 但不可用仍不可用 —— 默认标识不改变可用性判定
@@ -94,7 +94,7 @@ class AnalyzerRegistryTest {
     @DisplayName("非法默认模型标识回落到 L0")
     void defaultKey_illegalFallsBackToL0() {
         AnalyzerRegistry registry = new AnalyzerRegistry("GPT", "/nonexistent/x.onnx",
-                "/nonexistent/tok", 0.2, "", "");
+                "/nonexistent/tok", 0.2, "", "", "", 20);
         assertEquals("L0", registry.defaultKey());
     }
 
@@ -132,6 +132,24 @@ class AnalyzerRegistryTest {
     void l2_relativePathDoesNotThrow() {
         assertDoesNotThrow(() -> new AnalyzerRegistry("L0",
                 Path.of("ml/models/sentiment.onnx").toString(),
-                Path.of("ml/models/tokenizer").toString(), 0.2, "", ""));
+                Path.of("ml/models/tokenizer").toString(), 0.2, "", "", "", 20));
+    }
+
+    @Test
+    @DisplayName("L1 配了 Key 但缺 endpoint 或 model 时判不可用，而不是初始化成功再崩")
+    void l1_missingEndpointOrModel_isUnavailable() {
+        // 只有 Key 没有 endpoint —— 半个配置不该被当成可用
+        AnalyzerRegistry noEndpoint = new AnalyzerRegistry("L0", "/x.onnx", "/tok", 0.2,
+                "sk-test-key", "", "deepseek-v4.1-flash", 20);
+        assertFalse(noEndpoint.capabilityMap().get(AnalyzerRegistry.L1).available());
+        assertTrue(noEndpoint.capabilityMap().get(AnalyzerRegistry.L1).reason()
+                .contains("endpoint"), "原因应指出缺 endpoint");
+
+        // 只有 Key 和 endpoint 没有 model
+        AnalyzerRegistry noModel = new AnalyzerRegistry("L0", "/x.onnx", "/tok", 0.2,
+                "sk-test-key", "http://127.0.0.1:1/v1/chat/completions", "", 20);
+        assertFalse(noModel.capabilityMap().get(AnalyzerRegistry.L1).available());
+        assertTrue(noModel.capabilityMap().get(AnalyzerRegistry.L1).reason()
+                .contains("模型名"), "原因应指出缺模型名");
     }
 }

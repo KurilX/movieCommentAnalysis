@@ -42,9 +42,20 @@ app:
         model-path: ../ml/models/sentiment.onnx
         tokenizer-path: ../ml/models/tokenizer
       l1:
-        # 留空即"未接入"，不报错。填入 DashScope API Key 即可启用
-        api-key: ""
-        endpoint: ""
+        # 大模型（OpenAI 兼容协议）。留空即"未接入"，系统照常在 L0/L2 下工作。
+        #
+        # ⚠️ 密钥绝不能写在这里：application.yml 是提交进 Git 的。
+        # 用环境变量注入（见 docs/环境检查.md）：
+        #   $env:LLM_API_KEY   = "sk-..."
+        #   $env:LLM_BASE_URL  = "http://127.0.0.1:3088/codebuddy/v1/chat/completions"
+        #   $env:LLM_MODEL     = "deepseek-v4.1-flash"
+        # 不设环境变量时这三项为空 → L1 判为未接入，不影响任何既有功能。
+        api-key: ${LLM_API_KEY:}
+        endpoint: ${LLM_BASE_URL:}
+        model: ${LLM_MODEL:}
+        # 单次超时（秒）。实测单条含六维方面约 2.3–2.5 秒，
+        # 原代码写死 3 秒余量只剩 0.5 秒，现场必超时；这里给 20 秒。
+        timeout-seconds: ${LLM_TIMEOUT_SECONDS:20}
 
 # Redis 自动配置排除（开发机不需要 Redis）
 # spec 决策：Redis 只做缓存与爬虫任务状态，用 MySQL 表替代同样有效
