@@ -114,18 +114,25 @@ class AspectApiTest {
     }
 
     @Test
-    @DisplayName("GET analyze - 只返回四个达标维度")
-    void analyze_onlyFourAspects() throws Exception {
+    @DisplayName("GET analyze - 返回五个维度（节奏已纳入，2026-11-11 变更）")
+    void analyze_fiveAspects() throws Exception {
         String json = mockMvc.perform(get("/api/movies/" + M1 + "/analyze"))
                 .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
         var aspects = objectMapper.readTree(json).get("aspects");
-        assertEquals(4, aspects.size(), "应只返回四个达标维度");
+
+        // 变更说明：原断言是「只返回四个达标维度」，判据为全库覆盖率 ≥ 5%。
+        // 2026-11-11 改为「多少部影片能达到 10 条以上样本」——因为雷达图是每部电影一张，
+        // 全库平均覆盖率不能代表单部影片的可读性。
+        // 节奏在全库覆盖率 3.63% 未过 5%，但达 10 条样本的影片有 7/20 部，
+        // 比已在展示的画面特效（4/20）更好，故纳入。
+        assertEquals(5, aspects.size(), "应为五个维度");
         assertTrue(aspects.has("剧情"));
         assertTrue(aspects.has("演技"));
         assertTrue(aspects.has("画面特效"));
         assertTrue(aspects.has("配乐音效"));
-        assertFalse(aspects.has("节奏"), "节奏覆盖率低于 5%，不应展示");
-        assertFalse(aspects.has("台词"), "台词覆盖率低于 5%，不应展示");
+        assertTrue(aspects.has("节奏"), "节奏已纳入展示（每部中位 5 条样本，7/20 部达标）");
+        // 台词仍然不展示：每部中位仅 2 条，只有 1 部影片达标，雷达图上基本是噪声
+        assertFalse(aspects.has("台词"), "台词每部中位仅 2 条样本，不应展示");
     }
 
     @Test

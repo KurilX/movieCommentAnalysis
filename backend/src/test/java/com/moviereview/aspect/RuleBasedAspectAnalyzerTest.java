@@ -45,14 +45,27 @@ class RuleBasedAspectAnalyzerTest {
     }
 
     @Test
-    @DisplayName("锚点显式才报告：'太拖沓了' 不报告任何方面（拖沓是观点词，不是锚点词）")
-    void onlyExplicitAnchors_reported() {
+    @DisplayName("观点词也能报告方面：'太拖沓了' 报告节奏（2026-11-11 行为变更）")
+    void opinionWord_reportsAspect() {
+        // ⚠️ 行为变更：原断言是「拖沓是观点词，不报告任何方面」。
+        //
+        // 2026-11-11 改为：观点词可以报告方面，但只对覆盖率不足的维度开放，
+        // 且要过"排除语境"这道闸（「什么节奏」「美得想睡觉」仍被挡住）。
+        //
+        // 变更理由（实测 4000 条）：只靠 节奏/剪辑 两个锚点，覆盖率 2.23%，
+        // 每部影片中位样本 3 条、20 部里仅 3 部达 10 条 —— 雷达图上这个维度
+        // 没有信噪比可言。补观点词后覆盖率 3.63%、达 10 条的影片 7 部。
+        //
+        // 原设计「只认锚点」是为了保精度，但代价是这个维度形同虚设。
+        // 现在的取舍：对低覆盖维度开一条窄路，用排除语境控制误报。
         Map<String, AspectResult> results = analyzer.analyze("太拖沓了");
-        // "拖沓" 是观点词，不是锚点词，所以不应报告任何方面
-        for (var entry : results.entrySet()) {
-            assertFalse(entry.getValue().mentioned(),
-                    entry.getKey() + " 不应被提及（'拖沓' 是观点词，不是锚点词）");
-        }
+        assertTrue(results.get("节奏").mentioned(),
+                "「拖沓」明确在讲节奏，应报告节奏维度");
+        assertEquals(SentimentPolarity.NEGATIVE, results.get("节奏").polarity());
+
+        // 但这个词不该连带污染其他维度
+        assertFalse(results.get("剧情").mentioned(), "「拖沓」不该让剧情被提及");
+        assertFalse(results.get("演技").mentioned(), "「拖沓」不该让演技被提及");
     }
 
     @Test
