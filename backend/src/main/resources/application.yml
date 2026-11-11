@@ -57,6 +57,12 @@ app:
         # 原代码写死 3 秒余量只剩 0.5 秒，现场必超时；这里给 20 秒。
         timeout-seconds: ${LLM_TIMEOUT_SECONDS:20}
 
+    # AI 预标注工作流。与上面 l1 共用同一套端点/模型/密钥，不引入第二套凭据。
+    # 产出是给人工复核的草稿（source=AI, reviewed=false），不能直接当金标准。
+    annotation:
+      template-path: ../data/annotations/annotation-template.csv
+      output-path: ../data/annotations/annotation-ai-draft.csv
+
 # Redis 自动配置排除（开发机不需要 Redis）
 # spec 决策：Redis 只做缓存与爬虫任务状态，用 MySQL 表替代同样有效
 spring.autoconfigure.exclude:
