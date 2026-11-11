@@ -213,12 +213,22 @@ public class AnalysisService {
     /**
      * 对一条评论做分析并落库，用指定的模型。
      *
+     * ⚠️ **必须加事务**：这个方法内部是「删旧结果 → 计算 → 插新结果」三步。
+     * 没有事务时，若 compute() 抛异常（L1 超时、模型输出异常、OOM 等），
+     * 旧结果已经被删掉而新结果没写入 —— **该评论的分析结果会永久丢失**，
+     * 且外部只看到一个 500，不知道数据已经坏了。
+     *
      * @param modelKey 模型标识；不可用时抛 {@link com.moviereview.sentiment.ModelUnavailableException}
      */
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public AnalysisOutcome analyzeAndSave(CommentEntity comment, String modelKey) {
         // 先解析模型：模型不可用时不该留下任何半截数据
         SentimentAnalyzer analyzer = analyzerRegistry.resolve(modelKey);
         AspectAnalyzer aspectAnalyzer = analyzerRegistry.aspectAnalyzer(modelKey);
+
+        // 先把结果算出来，再动数据库。
+        // 顺序很重要：算出异常的（模型超时、输出截断）不应该先删掉旧结果。
+        Computed computed = compute(comment, analyzer, aspectAnalyzer);
 
         // 清掉该评论的旧结果（保证幂等）
         analysisMapper.delete(new LambdaQueryWrapper<CommentAnalysis>()
@@ -226,7 +236,6 @@ public class AnalysisService {
         aspectMapper.delete(new LambdaQueryWrapper<CommentAspect>()
                 .eq(CommentAspect::getCommentId, comment.getId()));
 
-        Computed computed = compute(comment, analyzer, aspectAnalyzer);
         analysisMapper.insert(toAnalysisRow(computed));
         for (CommentAspect cas : toAspectRows(computed)) {
             aspectMapper.insert(cas);

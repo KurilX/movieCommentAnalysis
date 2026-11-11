@@ -62,6 +62,18 @@ public class CommentController {
     /**
      * 提交评论并实时分析。
      */
+    /**
+     * 提交评论并实时分析。
+     *
+     * ⚠️ **方法级事务**：这里做两件写操作 —— 插入评论、写入分析结果。
+     * 不加事务的话，若分析阶段失败（L1 超时、模型异常），会留下一条
+     * 「评论存在但没有分析结果」的孤儿数据：详情页统计里它算一条评论，
+     * 但情感分布和雷达图都不含它，且再也不会被分析到（预计算只跑一次）。
+     *
+     * 注意模型可用性校验放在事务可以正常工作的位置 —— 校验失败时直接返回 400，
+     * 不进入任何写操作，也就不需要回滚。
+     */
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     @PostMapping("/analyze")
     public ResponseEntity<?> analyze(@RequestBody Map<String, Object> body) {
         String text = body.get("text") == null ? null : String.valueOf(body.get("text"));
