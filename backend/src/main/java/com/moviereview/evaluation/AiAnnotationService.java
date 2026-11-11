@@ -115,10 +115,11 @@ public class AiAnnotationService {
         body.put("model", model);
         body.put("temperature", 0);       // 标注要可复现，温度必须 0
         // ⚠️ token 预算必须给足。实测 deepseek-v4.1-flash 是**推理模型**：
-        // 一次标注的 usage 里 reasoning_tokens 常常占 300–450，
-        // 原来是 700 —— 看起来够，实际只有一半留给正文，长评论直接被截断成坏 JSON。
-        // 实测 700 时 15 条里坏 3 条，1500 时全部正常。
-        body.put("max_tokens", 2000);
+        // 一次标注的 usage 里 reasoning_tokens 常见 300–500，且波动很大。
+        // 演进：700 时 15 条坏 3 条 → 2000 时 300 条坏 8 条（其中 6 条 finish_reason=length）
+        // → 提到 3000。有过"整条正文只有「太慢热了吧？！」5 个字却仍被截断"的案例，
+        // 说明预算消耗与正文长度不完全相关，主要取决于模型这一轮推理了多久。
+        body.put("max_tokens", 3000);
         body.put("messages", List.of(Map.of("role", "user", "content", prompt)));
 
         HttpRequest req = HttpRequest.newBuilder()
@@ -343,6 +344,18 @@ public class AiAnnotationService {
 
     /** 提交批量标注任务，立即返回 taskId。 */
     public String submitBatch(Path templatePath, Path outputPath, int limit) {
+        return submitBatch(templatePath, outputPath, limit, null);
+    }
+
+    /**
+     * 提交批量标注任务；retryIds 非空时只重跑这些 id。
+     *
+     * 为什么需要"只重跑失败的"：300 条跑完会有个位数失败（token 截断、JSON 坏）。
+     * 全量重跑要 23 分钟，而定点补跑 8 条只要 30 秒。
+     * 更重要的是：全量重跑会把已经人工复核过的行覆盖掉。
+     */
+    public String submitBatch(Path templatePath, Path outputPath, int limit,
+                              java.util.Set<String> retryIds) {
         String taskId = java.util.UUID.randomUUID().toString();
         AnnotationJob job = new AnnotationJob(taskId);
         jobs.put(taskId, job);
@@ -350,7 +363,7 @@ public class AiAnnotationService {
         Thread worker = new Thread(() -> {
             try {
                 job.state.set("RUNNING");
-                runBatch(job, templatePath, outputPath, limit);
+                runBatch(job, templatePath, outputPath, limit, retryIds);
             } catch (Exception e) {
                 job.error.set(e.getMessage());
                 job.state.set("FAILED");
@@ -362,14 +375,37 @@ public class AiAnnotationService {
         return taskId;
     }
 
-    private void runBatch(AnnotationJob job, Path templatePath, Path outputPath, int limit)
-            throws Exception {
+    /**
+     * 定点重跑若干条，结果**合并**回已有产出文件（不覆盖其他行）。
+     *
+     * 与全量重跑的区别：这里读已有产出、只替换目标行，其余行原样保留 ——
+     * 包括已经人工复核过的 reviewed=true，不会被冲掉。
+     */
+    public String resubmitFailed(Path templatePath, Path outputPath, java.util.Set<String> ids) {
+        return submitBatch(templatePath, outputPath, 0, ids);
+    }
+
+    private void runBatch(AnnotationJob job, Path templatePath, Path outputPath, int limit,
+                          java.util.Set<String> retryIds) throws Exception {
         List<String[]> rows = readTemplate(templatePath);
-        if (limit > 0 && limit < rows.size()) {
-            rows = rows.subList(0, limit);
-        }
-        if (rows.size() > MAX_BATCH) {
-            rows = rows.subList(0, MAX_BATCH);
+
+        // 定点重跑：只保留目标 id，其余跳过
+        if (retryIds != null && !retryIds.isEmpty()) {
+            List<String[]> filtered = new ArrayList<>();
+            for (String[] row : rows) {
+                if (retryIds.contains(row[0])) {
+                    filtered.add(row);
+                }
+            }
+            rows = filtered;
+            log.info("定点重跑 {} 条，实际匹配到 {} 条", retryIds.size(), rows.size());
+        } else {
+            if (limit > 0 && limit < rows.size()) {
+                rows = rows.subList(0, limit);
+            }
+            if (rows.size() > MAX_BATCH) {
+                rows = rows.subList(0, MAX_BATCH);
+            }
         }
         job.total = rows.size();
 
@@ -395,10 +431,71 @@ public class AiAnnotationService {
             }
         }
 
-        writeOutput(outputPath, out);
+        // 定点重跑时合并进已有文件：只替换目标行，其余原样保留
+        if (retryIds != null && !retryIds.isEmpty() && Files.exists(outputPath)) {
+            writeMerged(outputPath, out);
+        } else {
+            writeOutput(outputPath, out);
+        }
         job.outputPath = outputPath.toAbsolutePath().toString();
         job.state.set("DONE");
         log.info("AI 标注完成：{} 条成功 / {} 条失败 → {}", job.succeeded, job.failed, outputPath);
+    }
+
+    /**
+     * 把重跑结果合并进已有产出文件。
+     *
+     * 三条保留规则：
+     * 1. 目标行的 reviewed 若原本已是 true，**重置为 false** —— 内容变了，旧复核作废
+     * 2. 非目标行原样保留，包括其 reviewed 状态
+     * 3. 本次仍失败的行，保留原行不覆盖（有原内容总比变成 ERROR 强）
+     */
+    private void writeMerged(Path path, List<Map<String, String>> newRows) throws Exception {
+        List<Map<String, String>> existing = new ArrayList<>();
+        try (var reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
+            String header = reader.readLine();
+            if (header == null) {
+                writeOutput(path, newRows);
+                return;
+            }
+            String[] cols = TestSetLoader.parseCsvLine(header);
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (line.isBlank()) continue;
+                String[] f = TestSetLoader.parseCsvLine(line);
+                Map<String, String> m = new LinkedHashMap<>();
+                for (int i = 0; i < cols.length; i++) {
+                    m.put(cols[i], i < f.length ? f[i] : "");
+                }
+                existing.add(m);
+            }
+        }
+
+        Map<String, Map<String, String>> byId = new LinkedHashMap<>();
+        for (Map<String, String> r : newRows) {
+            byId.put(r.get("id"), r);
+        }
+
+        int replaced = 0;
+        int kept = 0;
+        for (int i = 0; i < existing.size(); i++) {
+            Map<String, String> old = existing.get(i);
+            Map<String, String> fresh = byId.get(old.get("id"));
+            if (fresh == null) {
+                continue;   // 非目标行：原样保留
+            }
+            if (fresh.containsKey("error")) {
+                // 重跑仍失败 → 保留原行，不要把它变成 ERROR
+                kept++;
+                continue;
+            }
+            // 内容更新了，旧复核结论作废
+            fresh.put("reviewed", "false");
+            existing.set(i, fresh);
+            replaced++;
+        }
+        log.info("合并重跑结果：替换 {} 条，保留原样 {} 条", replaced, kept);
+        writeOutput(path, existing);
     }
 
     /** 读模板 CSV（id, text, rating_hint, ...）。只取前两列。 */
@@ -424,44 +521,71 @@ public class AiAnnotationService {
      * - reviewed=false 是默认值，人工复核后改成 true 才能进评测
      * 这两列是防止"拿 AI 标注当金标准去评测 AI"的关键留痕。
      */
+    private static final String BASE_HEADER =
+            "id,text,doc_polarity,plot,acting,visual,music,pace,dialogue,"
+                    + "implicit_aspects,reason,source,reviewed";
+
+    /**
+     * 写出标注结果。
+     *
+     * **表头不能写死**：合并重跑时，已有文件里可能有人工或脚本额外加的列
+     * （如 mark_low_quality.py 加的 quality / quality_note）。
+     * 写死表头会把这些列整列丢掉 —— 实测踩过：重跑 8 条之后，
+     * 300 行的 quality 标记全部消失，等于把之前的工作抹掉了。
+     *
+     * 现在的做法：以基础列为骨架，若行里还有别的列，按出现顺序追加到表头。
+     */
     private void writeOutput(Path path, List<Map<String, String>> rows) throws Exception {
         Path parent = path.getParent();
         if (parent != null) Files.createDirectories(parent);
 
-        String header = "id,text,doc_polarity,plot,acting,visual,music,pace,dialogue,"
-                + "implicit_aspects,reason,source,reviewed";
-        StringBuilder sb = new StringBuilder();
-        sb.append(header).append('\n');
+        List<String> base = List.of(BASE_HEADER.split(","));
+        // 收集基础列之外的所有列（保持首次出现顺序）
+        java.util.LinkedHashSet<String> extra = new java.util.LinkedHashSet<>();
         for (Map<String, String> r : rows) {
-            if (r.containsKey("error")) {
-                // 失败的条目照样写出，标记出来让人工补
-                sb.append(csv(r.get("id"))).append(',')
-                        .append(csv(r.get("text"))).append(',')
-                        .append("ERROR").append(',').append(",,,,,")
-                        .append(',').append(csv("AI 标注失败：" + r.get("error")))
-                        .append(",AI,false\n");
-                continue;
+            for (String k : r.keySet()) {
+                if (!base.contains(k) && !"error".equals(k)) {
+                    extra.add(k);
+                }
             }
-            sb.append(csv(r.get("id"))).append(',')
-                    .append(csv(r.get("text"))).append(',')
-                    .append(csv(r.get("doc_polarity"))).append(',')
-                    .append(csv(r.get("plot"))).append(',')
-                    .append(csv(r.get("acting"))).append(',')
-                    .append(csv(r.get("visual"))).append(',')
-                    .append(csv(r.get("music"))).append(',')
-                    .append(csv(r.get("pace"))).append(',')
-                    .append(csv(r.get("dialogue"))).append(',')
-                    .append(csv(r.get("implicit_aspects"))).append(',')
-                    .append(csv(r.get("reason"))).append(',')
-                    .append(csv(r.get("source"))).append(',')
-                    .append(csv(r.get("reviewed"))).append('\n');
+        }
+        List<String> cols = new ArrayList<>(base);
+        cols.addAll(extra);
+
+        StringBuilder sb = new StringBuilder();
+        sb.append(String.join(",", cols)).append('\n');
+        for (Map<String, String> r : rows) {
+            boolean failed = r.containsKey("error");
+            List<String> cells = new ArrayList<>(cols.size());
+            for (String c : cols) {
+                switch (c) {
+                    case "doc_polarity" -> cells.add(failed ? "ERROR" : csv(r.get("doc_polarity")));
+                    case "implicit_aspects" -> cells.add(failed
+                            // 错误信息可能含换行与逗号（实测 ann-0223 的 Jackson 报错就带了
+                            // "at [Source: (String){"docPolarity":...` 这种内容）。
+                            // 直接塞进 CSV 会把一行撑成多行，生成一个假 id 的坏行 —— 实测踩过。
+                            // 这里统一压成单行：换行→空格，并交给 csv() 做引号转义。
+                            ? csv("AI 标注失败：" + sanitize(r.get("error")))
+                            : csv(r.get("implicit_aspects")));
+                    case "source" -> cells.add(failed ? "AI" : csv(r.getOrDefault("source", "AI")));
+                    case "reviewed" -> cells.add(failed ? "false" : csv(r.getOrDefault("reviewed", "false")));
+                    default -> cells.add(csv(r.get(c)));
+                }
+            }
+            sb.append(String.join(",", cells)).append('\n');
         }
         Files.writeString(path, sb.toString(), StandardCharsets.UTF_8);
     }
 
+    /** 把任意文本压成单行，供 CSV 单元格使用（换行/制表符→空格）。 */
+    private String sanitize(String s) {
+        if (s == null) return "";
+        return s.replace("\r", " ").replace("\n", " ").replace("\t", " ").trim();
+    }
+
     private String csv(String v) {
         if (v == null) return "";
-        return '"' + v.replace("\"", "\"\"") + '"';
+        return '"' + sanitize(v).replace("\"", "\"\"") + '"';
     }
 
     private String truncate(String s, int max) {

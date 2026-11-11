@@ -96,6 +96,43 @@ public class AnnotationController {
         return ResponseEntity.ok(m);
     }
 
+    /**
+     * 定点重跑指定的条目（异步）。
+     *
+     * 用途：全量跑完会有个位数失败（token 截断、JSON 坏）。
+     * 全量重跑要 23 分钟且会覆盖已复核的行；定点重跑 8 条只要 30 秒，
+     * 且不会冲掉其他行的 reviewed 状态。
+     *
+     * body: {"ids": ["ann-0013", "ann-0037", ...]}
+     */
+    @PostMapping("/retry")
+    public ResponseEntity<?> retry(@RequestBody Map<String, Object> body) {
+        if (!aiAnnotationService.available()) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "error", aiAnnotationService.unavailableReason()));
+        }
+        Object raw = body == null ? null : body.get("ids");
+        if (!(raw instanceof java.util.List<?> list) || list.isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of("error", "ids 不能为空"));
+        }
+        java.util.Set<String> ids = new java.util.LinkedHashSet<>();
+        for (Object o : list) {
+            if (o != null) ids.add(String.valueOf(o).trim());
+        }
+        Path tmpl = Path.of(templatePath);
+        if (!java.nio.file.Files.exists(tmpl)) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "error", "标注模板不存在：" + tmpl.toAbsolutePath()));
+        }
+        String taskId = aiAnnotationService.resubmitFailed(tmpl, Path.of(outputPath), ids);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("taskId", taskId);
+        m.put("state", "RUNNING");
+        m.put("requested", ids.size());
+        m.put("pollUrl", "/api/admin/annotation/job/" + taskId);
+        return ResponseEntity.ok(m);
+    }
+
     /** 查询批量任务进度。 */
     @GetMapping("/job/{taskId}")
     public ResponseEntity<?> job(@PathVariable String taskId) {
