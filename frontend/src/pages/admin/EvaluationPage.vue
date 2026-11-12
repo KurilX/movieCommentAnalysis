@@ -141,6 +141,151 @@
       <el-alert type="info" :closable="false" class="mt16" :title="confusionHint" />
     </el-card>
 
+    <!-- 方面级评测 -->
+    <el-card class="run-card">
+      <template #header>
+        方面级评测（per-aspect P/R/F1）
+        <el-tag v-if="aspectReport" type="success" size="small" class="ml8">
+          {{ aspectReport.sampleCount }} 条标注 · {{ aspectReport.model }}
+        </el-tag>
+      </template>
+
+      <p class="aspect-intro">{{ aspectIntro }}</p>
+
+      <div class="run-row">
+        <span class="lbl">模型：</span>
+        <el-select v-model="aspectModel" style="width: 200px" size="default">
+          <el-option v-for="m in aspectModelChoices" :key="m" :label="m" :value="m" />
+        </el-select>
+        <el-button
+          type="primary"
+          data-test="run-aspect"
+          :loading="aspectRunning"
+          :disabled="!aspectModel"
+          @click="runAspect"
+        >开始方面级评测</el-button>
+        <span v-if="aspectElapsed" class="hint">耗时 {{ fmtMs(aspectElapsed) }}</span>
+      </div>
+
+      <el-alert
+        v-if="aspectError"
+        type="error"
+        :closable="false"
+        class="mt16"
+        :title="aspectError"
+      />
+    </el-card>
+
+    <el-card v-if="aspectReport" class="result-card">
+      <template #header>
+        分方面指标
+        <el-tag type="warning" size="small" class="ml8">{{ aspectReport.model }}</el-tag>
+      </template>
+
+      <el-tabs v-model="aspectTab">
+        <el-tab-pane label="全量口径（未提及算第四类）" name="withUnmentioned">
+          <p class="mode-hint">{{ modeHint.withUnmentioned }}</p>
+          <el-table :data="aspectReport.withUnmentioned" stripe size="small">
+            <el-table-column prop="aspect" label="方面" width="110" />
+            <el-table-column prop="n" label="n" width="80" />
+            <el-table-column label="Accuracy" width="110">
+              <template #default="{ row }">{{ pct(row.accuracy) }}</template>
+            </el-table-column>
+            <el-table-column label="Precision" width="110">
+              <template #default="{ row }">{{ pct(row.precision) }}</template>
+            </el-table-column>
+            <el-table-column label="Recall" width="110">
+              <template #default="{ row }">{{ pct(row.recall) }}</template>
+            </el-table-column>
+            <el-table-column label="F1" width="110">
+              <template #default="{ row }">
+                <strong>{{ pct(row.f1) }}</strong>
+              </template>
+            </el-table-column>
+            <el-table-column label="备注">
+              <template #default="{ row }">
+                <span v-if="row.reliable === false" class="warn-text">⚠ {{ row.note }}</span>
+                <span v-else class="ok-text">可用</span>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+
+        <el-tab-pane label="严格口径（只算双方都提及）" name="strict">
+          <p class="mode-hint">{{ modeHint.strict }}</p>
+          <el-table :data="aspectReport.strict" stripe size="small">
+            <el-table-column prop="aspect" label="方面" width="110" />
+            <el-table-column prop="n" label="n" width="80" />
+            <el-table-column label="Accuracy" width="110">
+              <template #default="{ row }">{{ pct(row.accuracy) }}</template>
+            </el-table-column>
+            <el-table-column label="Precision" width="110">
+              <template #default="{ row }">{{ pct(row.precision) }}</template>
+            </el-table-column>
+            <el-table-column label="Recall" width="110">
+              <template #default="{ row }">{{ pct(row.recall) }}</template>
+            </el-table-column>
+            <el-table-column label="F1" width="110">
+              <template #default="{ row }">
+                <strong>{{ pct(row.f1) }}</strong>
+              </template>
+            </el-table-column>
+            <el-table-column label="备注">
+              <template #default="{ row }">
+                <span v-if="row.reliable === false" class="warn-text">⚠ {{ row.note }}</span>
+                <span v-else class="ok-text">可用</span>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+
+        <el-tab-pane label="检出行为与隐式方面" name="behavior">
+          <el-descriptions :column="2" border size="small" class="mb16">
+            <el-descriptions-item label="标注认定有态度的实例">
+              {{ aspectReport.mentionBehavior.goldMentionedInstances }}
+            </el-descriptions-item>
+            <el-descriptions-item label="系统判定提及的实例">
+              {{ aspectReport.mentionBehavior.predMentionedInstances }}
+            </el-descriptions-item>
+            <el-descriptions-item label="两者交集">
+              {{ aspectReport.mentionBehavior.bothMentioned }}
+            </el-descriptions-item>
+            <el-descriptions-item label="提及召回率">
+              <strong>{{ pct(aspectReport.mentionBehavior.mentionRecall) }}</strong>
+            </el-descriptions-item>
+            <el-descriptions-item label="标注开口率">
+              {{ pct(aspectReport.mentionBehavior.goldMentionRate) }}
+            </el-descriptions-item>
+            <el-descriptions-item label="系统开口率">
+              {{ pct(aspectReport.mentionBehavior.predMentionRate) }}
+            </el-descriptions-item>
+          </el-descriptions>
+
+          <el-alert type="info" :closable="false" class="mb16"
+            :title="aspectReport.mentionBehavior.note" />
+
+          <div class="implicit-head">
+            隐式方面检出率
+            <el-tag type="danger" size="small" class="ml8">
+              {{ pct(aspectReport.implicit.detectionRate) }}
+              （{{ aspectReport.implicit.missed }}/{{ aspectReport.implicit.total }} 漏检）
+            </el-tag>
+          </div>
+          <p class="mode-hint">{{ implicitHint }}</p>
+          <el-table :data="aspectReport.implicit.perAspect" stripe size="small">
+            <el-table-column prop="aspect" label="方面" width="110" />
+            <el-table-column prop="implicitCount" label="隐式条数" width="110" />
+            <el-table-column prop="missed" label="漏检" width="90" />
+            <el-table-column label="检出率" width="110">
+              <template #default="{ row }">{{ pct(row.detectionRate) }}</template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+      </el-tabs>
+
+      <el-alert type="warning" :closable="false" class="mt16" :title="aspectCaveat" />
+    </el-card>
+
     <!-- θ 曲线 -->
     <el-card v-if="theta" class="result-card">
       <template #header>
@@ -186,6 +331,41 @@ const evalSet = ref({ available: false })
 const availableModels = ref([])
 const selectedModels = ref([])
 const limit = ref(0)
+
+// ===== 方面级评测 =====
+// 为什么要并列两个口径：strict 只算双方都提及的样本（会奖励"少报"），
+// withUnmentioned 把未提及当第四类（未提及占多数时准确率虚高）。
+// 只给一个数字一定会被挑刺，所以页面上用 tab 并列展示，各带一句说明。
+const aspectIntro = '在人工复核过的标注集上算六个方面各自的 P/R/F1。'
+  + '与上面的文档级评测不同：文档级只看整条评论的正/中/负，这里看每个方面判得准不准。'
+const modeHint = {
+  withUnmentioned: '把「未提及」当成第四个类别，全量对比。优点是有全局视角；'
+    + '缺点是未提及占多数时（如台词 96% 未提及）准确率会虚高。',
+  strict: '只对「标注认为有提及、系统也认为有提及」的样本比极性。'
+    + '优点是直接反映开口时的判断力；缺点是会奖励少报 —— 只开口一次且说对就能拿满分。'
+}
+const implicitHint = '隐式方面＝作者确实评价了该维度，但该维度的关键词没出现。'
+  + '规则引擎靠锚点词判定，这类表达在构造上就抓不到，所以这个检出率就是它的召回天花板。'
+const aspectCaveat = '两种口径必须并列引用，只报一个都会误导。'
+  + '另外 n < 20 的指标波动极大，已在「备注」列标出，不可写进结论。'
+
+const aspectModel = ref('')
+const aspectRunning = ref(false)
+const aspectError = ref('')
+const aspectReport = ref(null)
+const aspectElapsed = ref(0)
+const aspectTab = ref('withUnmentioned')
+
+// 方面级评测优先用 L0（快，全量 287 条约 100ms）；L2 要 20 秒左右。
+//
+// ⚠️ availableModels 里装的是 {key, name} 对象而不是字符串 ——
+// 第一版直接把对象塞进 el-option 的 value，界面上显示成
+// {"key":"L0","name":...} 的原始 JSON，点下去也传不对值。
+const aspectModelChoices = computed(() => {
+  const keys = availableModels.value.map(m => m.key).filter(Boolean)
+  const list = keys.length ? keys : ['L0']
+  return list.includes('L0') ? ['L0', ...list.filter(m => m !== 'L0')] : list
+})
 
 const running = ref(false)
 const thetaRunning = ref(false)
@@ -283,6 +463,30 @@ const runAsync = async (payload) => {
   }
 }
 
+/**
+ * 跑方面级评测。
+ *
+ * 不做同步/异步自动切换：方面级评测的最慢情况（L1 在全量 287 条上）
+ * 理论上要好几分钟，但它不是演示路径上的操作，等就等了。
+ * 真要跑 L1 时用户会看到 loading，且 L1 需要联网 —— 若不可用后端会直接返回 400。
+ */
+const runAspect = async () => {
+  aspectRunning.value = true
+  aspectError.value = ''
+  aspectReport.value = null
+  aspectElapsed.value = 0
+  try {
+    const { data } = await adminApi.evalAspect({ model: aspectModel.value, limit: 0 })
+    aspectReport.value = data
+    aspectElapsed.value = data.elapsedMs
+    aspectTab.value = 'withUnmentioned'
+  } catch (e) {
+    aspectError.value = e.response?.data?.error || e.message
+  } finally {
+    aspectRunning.value = false
+  }
+}
+
 const pollJob = (taskId) => {
   clearInterval(pollTimer)
   pollTimer = setInterval(async () => {
@@ -359,6 +563,8 @@ const onResize = () => chart && chart.resize()
 
 onMounted(async () => {
   await Promise.all([loadEvalSet(), loadModels()])
+  // 方面级评测默认选 L0：最快（全量 287 条约 100ms），先让人看到结果再考虑换慢的模型
+  aspectModel.value = aspectModelChoices.value[0] || 'L0'
   window.addEventListener('resize', onResize)
 })
 
@@ -390,4 +596,11 @@ onBeforeUnmount(() => {
 .cm-table td.diagonal { background: #f0f9eb; }
 .cm-table td.nonzero { font-weight: 600; }
 .theta-chart { height: 320px; }
+/* 方面级评测 */
+.aspect-intro { color: #606266; font-size: 13px; line-height: 1.7; margin: 0 0 14px; }
+.mode-hint { color: #909399; font-size: 12px; line-height: 1.6; margin: 0 0 10px; }
+.implicit-head { font-size: 14px; color: #303133; margin: 4px 0 6px; }
+.warn-text { color: #e6a23c; font-size: 12px; }
+.ok-text { color: #67c23a; font-size: 12px; }
+.mb16 { margin-bottom: 16px; }
 </style>

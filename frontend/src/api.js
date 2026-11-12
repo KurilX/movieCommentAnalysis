@@ -86,6 +86,8 @@ export const adminApi = {
   evalCompareAsync: (data) => api.post('/admin/evaluation/compare-async', data),
   evalJob: (taskId) => api.get(`/admin/evaluation/job/${taskId}`),
   evalTheta: (data) => api.post('/admin/evaluation/theta', data),
+  // 方面级评测：在人工复核过的标注集上算 per-aspect P/R/F1（含隐式方面检出率）
+  evalAspect: (data) => api.post('/admin/evaluation/aspect', data),
   // 完整版分词模型（可选增强，未下载时自动降级 portable）
   // 下载改为后端异步执行，接口立即返回，因此不需要超长 timeout
   modelStatus: () => api.get('/admin/model/status'),
