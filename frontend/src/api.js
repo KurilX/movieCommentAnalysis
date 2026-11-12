@@ -81,7 +81,9 @@ export const movieApi = {
   list: (params) => api.get('/movies', { params }),
   detail: (id) => api.get(`/movies/${id}`),
   analyze: (id) => api.get(`/movies/${id}/analyze`),
-  keywords: (id) => api.get(`/movies/${id}/keywords`)
+  keywords: (id) => api.get(`/movies/${id}/keywords`),
+  // 观影建议：把分析数据转成"值不值得看"的结论（推荐与否、亮点短板、适合人群）
+  advice: (id) => api.get(`/movies/${id}/advice`)
 }
 
 // 评论 API

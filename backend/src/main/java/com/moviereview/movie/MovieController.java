@@ -19,6 +19,7 @@ public class MovieController {
 
     private final MovieService movieService;
     private final AnalysisService analysisService;
+    private final ViewingAdviceService viewingAdviceService;
 
     /**
      * 电影列表。
@@ -65,6 +66,25 @@ public class MovieController {
         body.put("positiveComments", analysisService.representativeComments(id, "POSITIVE", 10));
         body.put("negativeComments", analysisService.representativeComments(id, "NEGATIVE", 10));
         return ResponseEntity.ok(body);
+    }
+
+    /**
+     * 观影建议：把分析结果转成"值不值得看"的结论。
+     *
+     * 与 /analyze 的区别：那个接口给的是**数据**（六维分数、代表评论），
+     * 这个接口给的是**结论**（推荐与否、亮点短板、适合谁看、可信度多高）。
+     *
+     * 论文开题报告的落点是「辅助观众快速判断各维度优劣」，只有 /analyze 的图表
+     * 兑现不了这一条 —— 用户看完图还得自己加权。
+     */
+    @GetMapping("/{id}/advice")
+    public ResponseEntity<?> advice(@PathVariable String id) {
+        if (movieService.findById(id) == null) {
+            return ResponseEntity.status(404).body(Map.of("error", "电影不存在"));
+        }
+        return ResponseEntity.ok(viewingAdviceService.advice(
+                movieService.sentimentDistribution(id),
+                analysisService.movieAspects(id)));
     }
 
     /**
