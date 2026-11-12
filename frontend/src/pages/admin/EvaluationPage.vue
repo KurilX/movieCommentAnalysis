@@ -33,7 +33,8 @@
         </el-alert>
       </div>
       <div v-else>
-        <el-alert type="error" :closable="false" :title="evalSet.hint || '评测集不存在'" />
+        <el-alert type="error" :closable="false" :title="evalSetMissingTitle" />
+        <p v-if="evalSetMissingHint" class="mode-hint mt8">{{ evalSetMissingHint }}</p>
       </div>
     </el-card>
 
@@ -411,9 +412,41 @@ const loadEvalSet = async () => {
   try {
     evalSet.value = await adminApi.evalSet().then(r => r.data)
   } catch (e) {
-    error.value = '加载评测集信息失败：' + (e.response?.data?.error || e.message)
+    // ⚠️ 这里必须区分「没登录」和「文件真不存在」，否则会误导用户。
+    //
+    // 原实现失败时只设 error，而模板里 v-else 分支显示「评测集不存在」——
+    // 结果未登录访问评测页时，页面告诉用户"评测集不存在"，
+    // 让人以为要去找文件，实际只是 token 过期或没登录。
+    // 用户就是这样被误导的：报告"评测集不存在用不了评测功能"。
+    const status = e.response?.status
+    const msg = e.response?.data?.error || e.message
+    if (status === 401 || status === 403) {
+      evalSet.value = {
+        available: false,
+        hint: '需要管理员登录才能查看评测集',
+        authIssue: true
+      }
+    } else {
+      evalSet.value = { available: false, hint: '加载评测集失败：' + msg }
+    }
+    error.value = ''
   }
 }
+
+// 评测集缺失时给出的标题与建议，按真实原因区分
+const evalSetMissingTitle = computed(() => {
+  if (evalSet.value.authIssue) return '需要管理员登录'
+  return evalSet.value.hint || '评测集不存在'
+})
+
+const evalSetMissingHint = computed(() => {
+  if (evalSet.value.authIssue) {
+    return '评测页是后台功能，未登录或 token 已过期时无法读取。'
+      + '请先用管理员账号（admin）登录，再回到本页。'
+  }
+  return '评测集文件位于 data/annotations/eval-set.csv，'
+    + '若确实缺失请运行 data/scripts/build_eval_set.py 重新生成。'
+})
 
 const loadModels = async () => {
   try {
@@ -481,7 +514,10 @@ const runAspect = async () => {
     aspectElapsed.value = data.elapsedMs
     aspectTab.value = 'withUnmentioned'
   } catch (e) {
-    aspectError.value = e.response?.data?.error || e.message
+    const status = e.response?.status
+    aspectError.value = (status === 401 || status === 403)
+      ? '需要管理员登录才能运行方面级评测'
+      : (e.response?.data?.error || e.message)
   } finally {
     aspectRunning.value = false
   }
