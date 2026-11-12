@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { authState } from './auth'
 
 const api = axios.create({
   baseURL: '/api',
@@ -7,7 +8,7 @@ const api = axios.create({
 
 // 请求拦截器：添加 JWT
 api.interceptors.request.use(config => {
-  const token = localStorage.getItem('token')
+  const token = authState.token.value
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
   }
@@ -22,9 +23,30 @@ api.interceptors.response.use(
   error => {
     const silent = error.config?.silent === true
     if (error.response?.status === 401 && !silent) {
-      localStorage.removeItem('token')
-      localStorage.removeItem('user')
-      window.location.href = '/login'
+      authState.clear()
+
+      const current = window.location.pathname + window.location.search
+      // 带回跳地址，登录后能回到原页面。
+      //
+      // 用 hash 而不是 query：现有路由没配 query 透传，query 在部分场景会被吃掉；
+      // hash 不参与服务端路由，前端读起来也更稳。
+      const target = (current && current !== '/login')
+        ? '/login#redirect=' + encodeURIComponent(current)
+        : '/login'
+
+      // ⚠️ 用 router 软跳转而不是 window.location.href。
+      //
+      // 硬跳会整页重载，**页面里所有未保存的输入全部丢失** ——
+      // 用户辛苦写了一段影评、点提交、被踢去登录、回来发现文本没了。
+      // 这是"被拦截去登录"最伤人的地方，比多跳一次更烦。
+      //
+      // SPA 内跳转不会销毁内存，登录回来时浏览器前进/后退或组件仍能恢复草稿。
+      import('./router').then(({ default: router }) => {
+        router.push(target)
+      }).catch(() => {
+        // 极端情况下拿不到 router（比如循环依赖），退回硬跳，至少不卡死
+        window.location.href = target
+      })
     }
     return Promise.reject(error)
   }

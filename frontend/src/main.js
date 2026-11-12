@@ -1,22 +1,44 @@
 import { createApp } from 'vue'
-import { createRouter, createWebHistory } from 'vue-router'
 import ElementPlus from 'element-plus'
 import 'element-plus/dist/index.css'
 import App from './App.vue'
+import router from './router'
+import { authState } from './auth'
 
-const router = createRouter({
-  history: createWebHistory(),
-  routes: [
-    { path: '/', name: 'home', component: () => import('./pages/HomePage.vue') },
-    { path: '/movie/:id', name: 'movie-detail', component: () => import('./pages/MovieDetailPage.vue') },
-    { path: '/submit', name: 'submit', component: () => import('./pages/SubmitPage.vue') },
-    { path: '/login', name: 'login', component: () => import('./pages/LoginPage.vue') },
-    { path: '/register', name: 'register', component: () => import('./pages/RegisterPage.vue') },
-    { path: '/admin', name: 'admin-dashboard', component: () => import('./pages/admin/DashboardPage.vue') },
-    { path: '/admin/crawler', name: 'admin-crawler', component: () => import('./pages/admin/CrawlerPage.vue') },
-    { path: '/admin/data', name: 'admin-data', component: () => import('./pages/admin/DataPage.vue') },
-    { path: '/admin/evaluation', name: 'admin-evaluation', component: () => import('./pages/admin/EvaluationPage.vue') }
-  ]
+/**
+ * 启动时校验一次登录态。
+ *
+ * 解决的问题：localStorage 里的 token 可能已过期（JWT 有有效期）或已被后端作废。
+ * 那种情况下导航栏会显示"已登录"，但点任何需要权限的功能都 401、被踢去登录页 ——
+ * 用户看到的是"我明明登录了却处处被拦"，这正是本次要修的体验问题之一。
+ *
+ * 用 /auth/me 校验：它需要认证，200 表示 token 有效。
+ * 失败就清掉本地状态，让界面从"未登录"开始，行为与真实状态一致。
+ *
+ * silent 是必须的：不走 401 拦截器的跳转 ——
+ * 启动校验失败时安静清掉即可，用户可能只是想浏览公开页面。
+ */
+async function validateSession() {
+  if (!authState.token.value) {
+    return
+  }
+  try {
+    const { default: api } = await import('./api')
+    const { data } = await api.get('/auth/me', { silent: true })
+    // 后端返回的用户信息是最新的（角色可能在后台被改过），以它为准
+    const u = data.user || data
+    if (u && (u.username || u.id)) {
+      authState.setSession(authState.token.value, u)
+    }
+  } catch (e) {
+    authState.clear()
+  }
+}
+
+const app = createApp(App)
+app.use(ElementPlus).use(router)
+
+// 等校验完再挂载：否则会先闪一下"已登录"再变"未登录"
+validateSession().finally(() => {
+  app.mount('#app')
 })
-
-createApp(App).use(ElementPlus).use(router).mount('#app')

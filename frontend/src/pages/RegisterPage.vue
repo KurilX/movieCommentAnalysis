@@ -28,14 +28,23 @@
 <script setup>
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { authApi } from '../api'
+import { authState } from '../auth'
 
 const router = useRouter()
 const form = ref({ username: '', password: '', confirmPassword: '' })
 const loading = ref(false)
 
 const handleRegister = async () => {
+  // 原实现在密码不一致时直接 return，界面上一句提示都没有 ——
+  // 用户只会觉得"点了没反应"。所有失败路径都必须给反馈。
+  if (!form.value.username || !form.value.password) {
+    ElMessage.warning('请填写用户名和密码')
+    return
+  }
   if (form.value.password !== form.value.confirmPassword) {
+    ElMessage.error('两次输入的密码不一致')
     return
   }
   loading.value = true
@@ -44,9 +53,19 @@ const handleRegister = async () => {
       username: form.value.username,
       password: form.value.password
     })
-    router.push('/login')
+
+    // 注册接口只返回 user、不返回 token（后端不接受客户端自选角色，这是对的）。
+    // 所以这里**紧接着自动登录一次**，让用户注册完直接就是登录态 ——
+    // 否则注册完跳到登录页再输一遍密码，是白跑一趟。
+    const { data } = await authApi.login({
+      username: form.value.username,
+      password: form.value.password
+    })
+    authState.setSession(data.token, data.user)
+    ElMessage.success('注册成功，已自动登录')
+    router.replace('/')
   } catch (e) {
-    console.error('注册失败', e)
+    ElMessage.error(e.response?.data?.error || '注册失败')
   } finally {
     loading.value = false
   }

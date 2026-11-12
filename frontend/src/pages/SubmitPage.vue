@@ -128,11 +128,32 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { commentApi, modelApi } from '../api'
 
-const commentText = ref('')
+/**
+ * 草稿保存：被 401 踢去登录时不丢已写的内容。
+ *
+ * 为什么需要：用户写好一段影评、点提交、被 MyJWT 拦截跳登录，
+ * 登录回来发现文本没了 —— 这是"被拦截"体验里最伤人的一环。
+ * 虽然 401 拦截器已改成软跳转，但登录页切换仍会销毁本组件，
+ * 所以必须真的把草稿存下来。
+ *
+ * 用 sessionStorage 而不是 localStorage：
+ * 草稿是本次会话的临时内容，关掉标签页就该清掉；
+ * localStorage 会让隔天打开页面还残留上一条无关文本。
+ */
+const DRAFT_KEY = 'submit_draft'
+
+const commentText = ref(sessionStorage.getItem(DRAFT_KEY) || '')
+watch(commentText, (v) => {
+  if (v) {
+    sessionStorage.setItem(DRAFT_KEY, v)
+  } else {
+    sessionStorage.removeItem(DRAFT_KEY)
+  }
+})
 // 默认选中项来自后端，不在前端写死一个可能不存在的模型
 const selectedModel = ref(null)
 const models = ref([])
@@ -195,6 +216,9 @@ const handleAnalyze = async () => {
       model: selectedModel.value
     })
     result.value = data.result
+    // 提交成功：草稿已完成使命，清掉。
+    // 不清理的话下次进来会看到上一条已分析过的文本，容易重复提交。
+    sessionStorage.removeItem(DRAFT_KEY)
 
     if (selectedModel.value === 'L1') {
       pollLlmResult(data.taskId)
