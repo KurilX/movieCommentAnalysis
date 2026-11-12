@@ -5,6 +5,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -36,6 +37,44 @@ public class EvaluationController {
      * 让 Service 再对外暴露一个 resolve 代理没必要 —— 注册表本来就是装配的唯一入口。
      */
     private final com.moviereview.sentiment.AnalyzerRegistry analyzerRegistry;
+
+    private final com.moviereview.evaluation.AspectEvaluationService aspectEvaluationService;
+
+    /** 方面级评测用的标注集（与 AI 标注产出同一文件，只取 quality=ok 且 reviewed=true 的行）。 */
+    @org.springframework.beans.factory.annotation.Value(
+            "${app.analysis.annotation.output-path:../data/annotations/annotation-ai-draft.csv}")
+    private String aspectAnnotationPath;
+
+    /**
+     * 方面级评测：在人工复核过的标注集上算 per-aspect P/R/F1。
+     *
+     * 与文档级评测的区别：文档级只看整条评论的正/中/负，
+     * 这里看六个方面各自判得准不准 —— 这才是「方面级」系统的核心指标。
+     *
+     * 返回两种口径（strict / withUnmentioned），必须并列报告，理由见 Service 注释。
+     * 同时返回隐式方面检测率 —— 规则锚定在构造上抓不到的表达占多少。
+     */
+    @PostMapping("/aspect")
+    public ResponseEntity<?> aspect(@RequestBody(required = false) Map<String, Object> body) {
+        String modelKey = body == null || body.get("model") == null
+                ? analyzerRegistry.defaultKey() : String.valueOf(body.get("model"));
+        int limit = readInt(body, "limit", 0);
+        Path dataset = Path.of(aspectAnnotationPath);
+        if (!java.nio.file.Files.exists(dataset)) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "error", "标注集不存在：" + dataset.toAbsolutePath()
+                            + "（先跑 AI 批量标注并人工复核）"));
+        }
+        try {
+            return ResponseEntity.ok(aspectEvaluationService.evaluate(modelKey, dataset, limit));
+        } catch (com.moviereview.sentiment.UnknownModelException
+                 | com.moviereview.sentiment.ModelUnavailableException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError()
+                    .body(Map.of("error", String.valueOf(e.getMessage())));
+        }
+    }
 
     /** 评测集信息：路径、样本数、三类分布、金标准来历。 */
     @GetMapping("/eval-set")

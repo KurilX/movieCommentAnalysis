@@ -1,0 +1,366 @@
+{
+  "L0": {
+    "model": "L0-rule",
+    "sampleCount": 287,
+    "elapsedMs": 81,
+    "strict": [
+      {
+        "aspect": "剧情",
+        "n": 47,
+        "accuracy": 0.5532,
+        "precision": 0.4556,
+        "recall": 0.4296,
+        "f1": 0.4024,
+        "reliable": true,
+        "note": null
+      },
+      {
+        "aspect": "演技",
+        "n": 18,
+        "accuracy": 0.7778,
+        "precision": 0.6709,
+        "recall": 0.7821,
+        "f1": 0.6947,
+        "reliable": false,
+        "note": "样本量 18 < 20，指标不可靠，仅供参照"
+      },
+      {
+        "aspect": "画面特效",
+        "n": 17,
+        "accuracy": 0.5882,
+        "precision": 0.4646,
+        "recall": 0.3758,
+        "f1": 0.4091,
+        "reliable": false,
+        "note": "样本量 17 < 20，指标不可靠，仅供参照"
+      },
+      {
+        "aspect": "配乐音效",
+        "n": 11,
+        "accuracy": 0.5455,
+        "precision": 0.3889,
+        "recall": 0.3194,
+        "f1": 0.3492,
+        "reliable": false,
+        "note": "样本量 11 < 20，指标不可靠，仅供参照"
+      },
+      {
+        "aspect": "节奏",
+        "n": 9,
+        "accuracy": 0.3333,
+        "precision": 0.25,
+        "recall": 0.125,
+        "f1": 0.1667,
+        "reliable": false,
+        "note": "样本量 9 < 20，指标不可靠，仅供参照"
+      },
+      {
+        "aspect": "台词",
+        "n": 2,
+        "accuracy": 0.5,
+        "precision": 0.25,
+        "recall": 0.5,
+        "f1": 0.3333,
+        "reliable": false,
+        "note": "样本量 2 < 20，指标不可靠，仅供参照"
+      }
+    ],
+    "withUnmentioned": [
+      {
+        "aspect": "剧情",
+        "n": 287,
+        "accuracy": 0.669,
+        "precision": 0.4924,
+        "recall": 0.3965,
+        "f1": 0.3825,
+        "reliable": true,
+        "note": null
+      },
+      {
+        "aspect": "演技",
+        "n": 287,
+        "accuracy": 0.9233,
+        "precision": 0.6495,
+        "recall": 0.5636,
+        "f1": 0.577,
+        "reliable": true,
+        "note": null
+      },
+      {
+        "aspect": "画面特效",
+        "n": 287,
+        "accuracy": 0.9233,
+        "precision": 0.5703,
+        "recall": 0.4046,
+        "f1": 0.4512,
+        "reliable": true,
+        "note": null
+      },
+      {
+        "aspect": "配乐音效",
+        "n": 287,
+        "accuracy": 0.9652,
+        "precision": 0.4883,
+        "recall": 0.4461,
+        "f1": 0.4644,
+        "reliable": true,
+        "note": null
+      },
+      {
+        "aspect": "节奏",
+        "n": 287,
+        "accuracy": 0.8885,
+        "precision": 0.4149,
+        "recall": 0.2749,
+        "f1": 0.2832,
+        "reliable": true,
+        "note": null
+      },
+      {
+        "aspect": "台词",
+        "n": 287,
+        "accuracy": 0.9652,
+        "precision": 0.3671,
+        "recall": 0.5,
+        "f1": 0.4127,
+        "reliable": true,
+        "note": null
+      }
+    ],
+    "mentionBehavior": {
+      "goldMentionedInstances": 239,
+      "predMentionedInstances": 116,
+      "bothMentioned": 104,
+      "predMentionRate": 0.0674,
+      "goldMentionRate": 0.1388,
+      "mentionRecall": 0.4351,
+      "note": "mentionRecall = 系统抓到的提及 / 标注里的全部提及。规则锚定的典型形态是开口率远低于标注，这正是隐式方面漏检的直接体现。"
+    },
+    "implicit": {
+      "total": 114,
+      "missed": 102,
+      "detectionRate": 0.1053,
+      "perAspect": [
+        {
+          "aspect": "剧情",
+          "implicitCount": 54,
+          "missed": 50,
+          "detectionRate": 0.0741
+        },
+        {
+          "aspect": "演技",
+          "implicitCount": 12,
+          "missed": 10,
+          "detectionRate": 0.1667
+        },
+        {
+          "aspect": "画面特效",
+          "implicitCount": 9,
+          "missed": 9,
+          "detectionRate": 0.0
+        },
+        {
+          "aspect": "配乐音效",
+          "implicitCount": 1,
+          "missed": 1,
+          "detectionRate": 0.0
+        },
+        {
+          "aspect": "节奏",
+          "implicitCount": 31,
+          "missed": 25,
+          "detectionRate": 0.1935
+        },
+        {
+          "aspect": "台词",
+          "implicitCount": 7,
+          "missed": 7,
+          "detectionRate": 0.0
+        }
+      ]
+    },
+    "caveat": "两种口径必须并列报告：strict 只看双方都提及的样本（奖励少报），withUnmentioned 把未提及当第四类（未提及占多数时准确率虚高）。隐式方面检测率衡量的是「规则锚定在构造上抓不到的表达」比例。"
+  },
+  "L2": {
+    "model": "L2-onnx",
+    "sampleCount": 287,
+    "elapsedMs": 22714,
+    "strict": [
+      {
+        "aspect": "剧情",
+        "n": 47,
+        "accuracy": 0.6809,
+        "precision": 0.5796,
+        "recall": 0.5744,
+        "f1": 0.564,
+        "reliable": true,
+        "note": null
+      },
+      {
+        "aspect": "演技",
+        "n": 18,
+        "accuracy": 0.6111,
+        "precision": 0.3397,
+        "recall": 0.3397,
+        "f1": 0.3397,
+        "reliable": false,
+        "note": "样本量 18 < 20，指标不可靠，仅供参照"
+      },
+      {
+        "aspect": "画面特效",
+        "n": 17,
+        "accuracy": 0.5294,
+        "precision": 0.4286,
+        "recall": 0.4182,
+        "f1": 0.4074,
+        "reliable": false,
+        "note": "样本量 17 < 20，指标不可靠，仅供参照"
+      },
+      {
+        "aspect": "配乐音效",
+        "n": 11,
+        "accuracy": 0.6364,
+        "precision": 0.35,
+        "recall": 0.4375,
+        "f1": 0.3889,
+        "reliable": false,
+        "note": "样本量 11 < 20，指标不可靠，仅供参照"
+      },
+      {
+        "aspect": "节奏",
+        "n": 9,
+        "accuracy": 0.7778,
+        "precision": 0.6667,
+        "recall": 0.5833,
+        "f1": 0.619,
+        "reliable": false,
+        "note": "样本量 9 < 20，指标不可靠，仅供参照"
+      },
+      {
+        "aspect": "台词",
+        "n": 2,
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "reliable": false,
+        "note": "样本量 2 < 20，指标不可靠，仅供参照"
+      }
+    ],
+    "withUnmentioned": [
+      {
+        "aspect": "剧情",
+        "n": 287,
+        "accuracy": 0.6899,
+        "precision": 0.5938,
+        "recall": 0.437,
+        "f1": 0.4499,
+        "reliable": true,
+        "note": null
+      },
+      {
+        "aspect": "演技",
+        "n": 287,
+        "accuracy": 0.9129,
+        "precision": 0.4439,
+        "recall": 0.3954,
+        "f1": 0.4149,
+        "reliable": true,
+        "note": null
+      },
+      {
+        "aspect": "画面特效",
+        "n": 287,
+        "accuracy": 0.9199,
+        "precision": 0.5361,
+        "recall": 0.4226,
+        "f1": 0.4571,
+        "reliable": true,
+        "note": null
+      },
+      {
+        "aspect": "配乐音效",
+        "n": 287,
+        "accuracy": 0.9686,
+        "precision": 0.4223,
+        "recall": 0.4669,
+        "f1": 0.4422,
+        "reliable": true,
+        "note": null
+      },
+      {
+        "aspect": "节奏",
+        "n": 287,
+        "accuracy": 0.9024,
+        "precision": 0.6917,
+        "recall": 0.3507,
+        "f1": 0.4044,
+        "reliable": true,
+        "note": null
+      },
+      {
+        "aspect": "台词",
+        "n": 287,
+        "accuracy": 0.9686,
+        "precision": 0.7421,
+        "recall": 0.5278,
+        "f1": 0.546,
+        "reliable": true,
+        "note": null
+      }
+    ],
+    "mentionBehavior": {
+      "goldMentionedInstances": 239,
+      "predMentionedInstances": 116,
+      "bothMentioned": 104,
+      "predMentionRate": 0.0674,
+      "goldMentionRate": 0.1388,
+      "mentionRecall": 0.4351,
+      "note": "mentionRecall = 系统抓到的提及 / 标注里的全部提及。规则锚定的典型形态是开口率远低于标注，这正是隐式方面漏检的直接体现。"
+    },
+    "implicit": {
+      "total": 114,
+      "missed": 102,
+      "detectionRate": 0.1053,
+      "perAspect": [
+        {
+          "aspect": "剧情",
+          "implicitCount": 54,
+          "missed": 50,
+          "detectionRate": 0.0741
+        },
+        {
+          "aspect": "演技",
+          "implicitCount": 12,
+          "missed": 10,
+          "detectionRate": 0.1667
+        },
+        {
+          "aspect": "画面特效",
+          "implicitCount": 9,
+          "missed": 9,
+          "detectionRate": 0.0
+        },
+        {
+          "aspect": "配乐音效",
+          "implicitCount": 1,
+          "missed": 1,
+          "detectionRate": 0.0
+        },
+        {
+          "aspect": "节奏",
+          "implicitCount": 31,
+          "missed": 25,
+          "detectionRate": 0.1935
+        },
+        {
+          "aspect": "台词",
+          "implicitCount": 7,
+          "missed": 7,
+          "detectionRate": 0.0
+        }
+      ]
+    },
+    "caveat": "两种口径必须并列报告：strict 只看双方都提及的样本（奖励少报），withUnmentioned 把未提及当第四类（未提及占多数时准确率虚高）。隐式方面检测率衡量的是「规则锚定在构造上抓不到的表达」比例。"
+  }
+}
