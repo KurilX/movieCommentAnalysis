@@ -61,19 +61,32 @@ public class CommentController {
 
     /**
      * 提交评论并实时分析。
-     */
-    /**
-     * 提交评论并实时分析。
      *
-     * ⚠️ **方法级事务**：这里做两件写操作 —— 插入评论、写入分析结果。
-     * 不加事务的话，若分析阶段失败（L1 超时、模型异常），会留下一条
-     * 「评论存在但没有分析结果」的孤儿数据：详情页统计里它算一条评论，
-     * 但情感分布和雷达图都不含它，且再也不会被分析到（预计算只跑一次）。
+     * ⚠️ **不要在 Controller 上加 @Transactional**。这里踩过一个很隐蔽的坑：
      *
-     * 注意模型可用性校验放在事务可以正常工作的位置 —— 校验失败时直接返回 400，
-     * 不进入任何写操作，也就不需要回滚。
+     * 上一版给本方法加了 @Transactional，本意是让「插评论 + 写分析」成一个原子操作。
+     * 结果 L1 不可用时出现 401「未登录」——用户已登录却被要求登录。
+     * 真实链路是：
+     *   1. analyzeAndSave() 内部调 L1 失败抛异常
+     *   2. 外层事务被标记 rollback-only
+     *   3. 本方法 catch 住异常并返回 502（这是对的）
+     *   4. 但方法正常返回后，Spring 在提交阶段发现 rollback-only，
+     *      抛 UnexpectedRollbackException
+     *   5. 该异常冒到容器，落进 Spring Security 的异常处理 → 转成 401
+     *   → 前端收到 401 就跳登录页
+     *
+     * 也就是说：**catch 住业务异常并不够，事务已经被污染了**。
+     * 只要方法上有事务注解，任何内部异常都会让最终响应变成 500/401，
+     * 前面精心返回的 502 根本没有机会发出去。
+     *
+     * 现在把事务交给真正需要的两层：
+     * - 评论插入：单条 insert，本身即原子，不需要外层事务
+     * - 分析结果落库：analyzeAndSave 内部已有 @Transactional（先算后删再插）
+     *
+     * 代价是「评论插入成功但分析失败」会留下一条未被分析的评论。
+     * 这是**有意的取舍**：让用户看到明确的「分析服务不可用」，
+     * 好过看到「未登录」再被踢去登录页。孤儿评论可以用后台「一键重跑」补算。
      */
-    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     @PostMapping("/analyze")
     public ResponseEntity<?> analyze(@RequestBody Map<String, Object> body) {
         String text = body.get("text") == null ? null : String.valueOf(body.get("text"));
@@ -119,8 +132,38 @@ public class CommentController {
         // 一次算完，既落库又回传。从前这里先调 analyzer.analyze() 生成响应、
         // 再调 analyzeAndSave() 落库（内部又跑一遍），一条提交付两次模型开销。
         // 现在响应里的极性与落库的极性必然是同一次计算的结果，不会出现两处不一致。
-        AnalysisService.AnalysisOutcome outcome = analysisService.analyzeAndSave(c,
-                modelKey == null || modelKey.isBlank() ? analyzerRegistry.defaultKey() : modelKey);
+        AnalysisService.AnalysisOutcome outcome;
+        try {
+            outcome = analysisService.analyzeAndSave(c,
+                    modelKey == null || modelKey.isBlank()
+                            ? analyzerRegistry.defaultKey() : modelKey);
+        } catch (RuntimeException e) {
+            // ⚠️ 必须兜住，否则会闹出「已登录却要求登录」的怪事。
+            //
+            // 实测踩过两次，症状一样但根因不同：
+            // 1. 异常直接冒到容器 → 落进 Spring Security 的异常处理 → 401
+            // 2. Controller 上有 @Transactional 时，即使这里 catch 住并返回 502，
+            //    外层事务已被标记 rollback-only，提交阶段抛 UnexpectedRollbackException
+            //    把 502 覆盖掉，最终仍是 401
+            //
+            // 现在两处都修了：方法不再带事务注解，异常在此处转成明确的 502。
+            //
+            // 同时**把刚插入的评论删掉**，不留孤儿数据：
+            // 一条没有任何分析结果的评论，在详情页统计里算数、在雷达图里不算，
+            // 且预计算只跑一次、永远不会补算，属于"看起来正常但数据是坏的"。
+            log.warn("分析失败 model={}，回滚评论 {}：{}", modelKey, c.getId(), e.getMessage());
+            try {
+                commentMapper.deleteById(c.getId());
+            } catch (Exception cleanupError) {
+                // 清理失败不该盖住原始错误 —— 用户更需要知道是模型服务的问题
+                log.error("清理孤儿评论失败 id={}", c.getId(), cleanupError);
+            }
+            return ResponseEntity.status(502).body(Map.of(
+                    "error", "分析服务暂不可用：" + e.getMessage(),
+                    "model", modelKey == null ? analyzerRegistry.defaultKey() : modelKey,
+                    "hint", "L1 需要本地大模型代理（LLM_BASE_URL）可访问；"
+                            + "L0/L2 为本地推理，不受影响。"));
+        }
 
         String taskId = UUID.randomUUID().toString();
         Map<String, Object> payload = toPayload(outcome, text);

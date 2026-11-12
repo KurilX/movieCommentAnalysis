@@ -22,7 +22,24 @@ api.interceptors.response.use(
   response => response,
   error => {
     const silent = error.config?.silent === true
-    if (error.response?.status === 401 && !silent) {
+    const status = error.response?.status
+    const bodyMsg = error.response?.data?.error || ''
+
+    // ⚠️ 不是所有 401 都是"没登录"。
+    //
+    // 实测踩过：L1 大模型代理没启动时后端抛了未捕获异常，
+    // 异常恰好落进 Spring Security 的异常处理，返回了 401 + {"error":"未登录"}。
+    // 前端看到 401 就跳登录页 —— 用户明明已登录却被要求再登一次，
+    // 而真实原因是模型服务连不上，跟登录毫无关系。
+    //
+    // 后端已改成对这类情况返回 502。这里再加一道保险：
+    // 只有当响应里明确说"未登录"或响应体为空（Spring Security 的默认 401）时才跳。
+    // 若 401 带了其他业务错误文案，说明是后端把它当业务错误返回的，
+    // 那就只提示、不动登录态 —— 宁可少跳一次，也不要把用户踢出登录。
+    const looksUnauthenticated = bodyMsg === ''
+      || /未登录|unauthorized|token|jwt|认证/i.test(bodyMsg)
+
+    if (status === 401 && !silent && looksUnauthenticated) {
       authState.clear()
 
       const current = window.location.pathname + window.location.search
@@ -39,8 +56,6 @@ api.interceptors.response.use(
       // 硬跳会整页重载，**页面里所有未保存的输入全部丢失** ——
       // 用户辛苦写了一段影评、点提交、被踢去登录、回来发现文本没了。
       // 这是"被拦截去登录"最伤人的地方，比多跳一次更烦。
-      //
-      // SPA 内跳转不会销毁内存，登录回来时浏览器前进/后退或组件仍能恢复草稿。
       import('./router').then(({ default: router }) => {
         router.push(target)
       }).catch(() => {
