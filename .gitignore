@@ -26,6 +26,19 @@ frontend/screenshots/
 scripts/*.log
 *.tmpdir/
 
+# .scratch 里的过程产物：设计稿、PDF 试验件、临时探测脚本
+# （spec 与工单的 .md 仍然进 Git —— 那是决策记录的一部分）
+#
+# ui-redesign/ 整体不入库：它是「编辑部电影志」方向的设计稿，
+# 已经落到 frontend/src 的现役代码里，HTML 只剩过程价值；
+# 其中 posters/ 是从 frontend/public/posters 复制的 20 个 SVG（逐一比对字节相同），
+# 提交进去就是一份重复资产。
+# 唯一保留：data-facts.md —— 那是接口核对得出的数据事实，有独立参考价值。
+.scratch/ui-redesign/*
+!.scratch/ui-redesign/data-facts.md
+.scratch/pdf-test/
+.scratch/**/*.cjs
+
 # Python
 __pycache__/
 *.pyc

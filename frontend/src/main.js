@@ -1,6 +1,9 @@
 import { createApp } from 'vue'
 import ElementPlus from 'element-plus'
 import 'element-plus/dist/index.css'
+// 设计系统要在 Element 之后引入：它覆盖 EP 的变量与圆角/投影，
+// 顺序反了会被组件库默认样式盖回去（圆角会回来）。
+import './styles/design-system.css'
 import App from './App.vue'
 import router from './router'
 import { authState } from './auth'

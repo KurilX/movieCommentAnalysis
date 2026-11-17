@@ -150,4 +150,53 @@ class ViewingAdviceServiceTest {
         var r = svc.advice(dist(180, 15, 5), Map.of());
         assertTrue(String.valueOf(r.get("dataSource")).contains("未使用黑盒推荐算法"));
     }
+
+    @Test
+    @DisplayName("强项与短板可以同时为空，此时必须仍有 audience 兜底")
+    void highlightsAndWeakPointsCanBothBeEmpty() {
+        // 真实数据里「玩具总动员3」与「时空恋旅人」都是 highlights=[] 且 weakPoints=[]：
+        // 各维度分数都贴着均分，差距不足以判出强弱。
+        //
+        // 前端曾经只写了 `v-if="highlights.length || weakPoints.length"` 包住整个区块，
+        // 于是这两部片的详情页在结论句下面直接断裂 —— 看起来像渲染失败。
+        // 现在前端补了「各维度分数接近」的说明块，但这个断言守的是更根本的一条：
+        // **后端必须在 audience 里给出替代信息**，否则前端无从解释。
+        var r = svc.advice(dist(200, 12, 1), aspects(new Object[][]{
+                {"剧情", 20, 52.0},
+                {"演技", 12, 50.5},
+                {"画面特效", 11, 51.0},
+                {"配乐音效", 15, 49.5},
+                {"节奏", 10, 50.0}
+        }));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> hi = (List<Map<String, Object>>) r.get("highlights");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> lo = (List<Map<String, Object>>) r.get("weakPoints");
+        @SuppressWarnings("unchecked")
+        List<String> audience = (List<String>) r.get("audience");
+
+        assertTrue(hi.isEmpty(), "各维贴均分时不该有强项，实际：" + hi);
+        assertTrue(lo.isEmpty(), "各维贴均分时不该有短板，实际：" + lo);
+        assertFalse(audience.isEmpty(),
+                "强弱项都为空时 audience 必须兜底，否则详情页结论区无话可说");
+    }
+
+    @Test
+    @DisplayName("五个维度都够样本但分数接近时，不误报「数据不足」")
+    void flatButSufficient_notReportedAsInsufficient() {
+        // 与上一条的区别：这里总样本数跨过 30 条门槛，属于「数据够但确实均衡」，
+        // 此时文案应说「均衡」而不是「没抓到」—— 两者对用户的含义完全相反。
+        var r = svc.advice(dist(200, 12, 1), aspects(new Object[][]{
+                {"剧情", 20, 52.0},
+                {"演技", 12, 50.5},
+                {"画面特效", 11, 51.0},
+                {"配乐音效", 15, 49.5},
+                {"节奏", 10, 50.0}
+        }));
+        String reasons = String.valueOf(r.get("reasons"));
+        assertFalse(reasons.contains("参考价值有限"),
+                "样本合计 68 条 ≥ 30，不该说样本不足，实际：" + reasons);
+        assertTrue(reasons.contains("没有明显强项或短板"),
+                "应说明确实均衡，实际：" + reasons);
+    }
 }

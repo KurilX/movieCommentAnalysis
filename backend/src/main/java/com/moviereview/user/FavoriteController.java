@@ -51,14 +51,20 @@ public class FavoriteController {
         return ResponseEntity.ok(Map.of("message", "取消收藏"));
     }
 
+    /**
+     * 我的收藏。
+     *
+     * 返回的是「够前端直接渲染」的行，不是裸的 Favorite 实体 ——
+     * 实体只有 movieId，页面上会只剩一串 ID。
+     */
     @GetMapping
     public ResponseEntity<?> list() {
         Long userId = currentUserId();
         if (userId == null) {
             return ResponseEntity.status(401).body(Map.of("error", "未登录"));
         }
-        List<Favorite> favorites = favoriteService.listFavorites(userId);
-        return ResponseEntity.ok(Map.of("favorites", favorites));
+        List<Map<String, Object>> favorites = favoriteService.listFavorites(userId);
+        return ResponseEntity.ok(Map.of("favorites", favorites, "count", favorites.size()));
     }
 
     @GetMapping("/{movieId}/status")

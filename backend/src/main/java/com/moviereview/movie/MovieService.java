@@ -23,6 +23,15 @@ public class MovieService {
     private final CommentMapper commentMapper;
 
     /**
+     * 「未分类评论」占位影片的 id。
+     *
+     * 它是 CommentController 给「提交时没指定电影」的评论准备的回收站，
+     * 不是一部真实影片。列表与矩阵都必须排除它 —— 否则首页会多出一行
+     * 「未分类评论 / 好评率 0%」，既污染排序也会拖低全库统计。
+     */
+    public static final String UNCLASSIFIED_ID = "M_unclassified";
+
+    /**
      * 电影列表（含好评率）。
      *
      * @param sort 排序：positiveRate / commentCount / title
@@ -30,6 +39,7 @@ public class MovieService {
      */
     public List<Map<String, Object>> list(String sort, String q) {
         LambdaQueryWrapper<Movie> wrapper = new LambdaQueryWrapper<>();
+        wrapper.ne(Movie::getId, UNCLASSIFIED_ID);
         if (q != null && !q.isBlank()) {
             wrapper.like(Movie::getTitle, q.trim());
         }
@@ -64,8 +74,13 @@ public class MovieService {
         return result;
     }
 
-    /** 从聚合统计行算出好评率；无数据时返回 0。 */
-    private static double positiveRateOf(CommentMapper.RatingStat stat) {
+    /**
+     * 从聚合统计行算出好评率；无数据时返回 0。
+     *
+     * 不设 private：AnalysisService 的首页矩阵要用同一口径算好评率，
+     * 各写一份迟早会漂移成两个数。
+     */
+    static double positiveRateOf(CommentMapper.RatingStat stat) {
         if (stat == null || stat.getTotal() == null || stat.getTotal() == 0) {
             return 0.0;
         }

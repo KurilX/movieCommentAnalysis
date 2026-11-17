@@ -151,6 +151,14 @@ public class ViewingAdviceService {
         }
         double avg = scored.isEmpty() ? 50 : sum / scored.size();
 
+        // 维度数从实际数据里取，不要硬编码「六维」。
+        //
+        // 这段文案会直接显示给用户，而 AnalysisService.DISPLAYED_ASPECTS 已经因为
+        // 「台词」每部中位仅 2 条把它从展示里摘掉了，接口只返回五个维度。
+        // 从前这里写死「六维」，用户看到的是「六个维度合计只有 12 条」，
+        // 但页面上只有五行 —— 文案与数据对不上，答辩时会被当场问住。
+        String dimCountCn = cnCount(aspects.size()) + "维";
+
         List<Map<String, Object>> highlights = new ArrayList<>();
         List<Map<String, Object>> weakPoints = new ArrayList<>();
         for (Map<String, Object> s : scored) {
@@ -206,13 +214,13 @@ public class ViewingAdviceService {
                 totalSamples += ((Number) s.get("samples")).intValue();
             }
             if (totalSamples < 30) {
-                reasons.add("六维分数接近（均分 " + Math.round(avg) + "），"
-                        + "但六个维度合计只有 " + totalSamples
+                reasons.add(dimCountCn + "分数接近（均分 " + Math.round(avg) + "），"
+                        + "但" + dimCountCn + "合计只有 " + totalSamples
                         + " 条命中评论 —— 这条评论大多在谈观感而非具体维度，"
                         + "影视黑话与隐式表达（如「太拖了」不出现「节奏」二字）是已知短板，"
                         + "因此维度分析参考价值有限，建议以整体好评率为主");
             } else {
-                reasons.add("六个维度分数接近（均分 " + Math.round(avg) + "），没有明显强项或短板");
+                reasons.add(dimCountCn + "分数接近（均分 " + Math.round(avg) + "），没有明显强项或短板");
             }
         }
 
@@ -241,12 +249,29 @@ public class ViewingAdviceService {
         out.put("audience", audience);
         out.put("reasons", reasons);
         out.put("dataSource", "基于 " + total + " 条影评的方面级情感分析；"
-                + "结论由好评率与六维分数推导，未使用黑盒推荐算法");
+                + "结论由好评率与" + dimCountCn + "分数推导，未使用黑盒推荐算法");
         return out;
     }
 
     private static int toInt(Object v) {
         return v instanceof Number n ? n.intValue() : 0;
+    }
+
+    /** 维度数的中文写法（三→三，四→四，五→五）。超出常用范围就退回阿拉伯数字。 */
+    private static String cnCount(int n) {
+        return switch (n) {
+            case 1 -> "一";
+            case 2 -> "两";
+            case 3 -> "三";
+            case 4 -> "四";
+            case 5 -> "五";
+            case 6 -> "六";
+            case 7 -> "七";
+            case 8 -> "八";
+            case 9 -> "九";
+            case 10 -> "十";
+            default -> String.valueOf(n);
+        };
     }
 
     private static double toDouble(Object v) {

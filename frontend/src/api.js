@@ -79,11 +79,30 @@ export const authApi = {
 // 电影 API（全部公开，无需登录）
 export const movieApi = {
   list: (params) => api.get('/movies', { params }),
+  // 全库维度矩阵：一次返回「每部片 × 每个方面」的格子、各维度排名与汇总。
+  // 首页要一屏展示 20 部 × 5 维，逐部调 analyze 会是 20 次请求。
+  matrix: () => api.get('/movies/matrix'),
   detail: (id) => api.get(`/movies/${id}`),
   analyze: (id) => api.get(`/movies/${id}/analyze`),
   keywords: (id) => api.get(`/movies/${id}/keywords`),
   // 观影建议：把分析数据转成"值不值得看"的结论（推荐与否、亮点短板、适合人群）
-  advice: (id) => api.get(`/movies/${id}/advice`)
+  advice: (id) => api.get(`/movies/${id}/advice`),
+  // 相似影片：基于五维形状（中心化余弦），不需要用户行为数据
+  similar: (id, limit = 6) => api.get(`/movies/${id}/similar`, { params: { limit } }),
+  // 全库榜单：维度榜 + 结构榜（分化度、样本完备度）
+  rankings: () => api.get('/movies/rankings')
+}
+
+// 观影建议反馈（赞/踩）—— 不是社区互动，是线上评测：
+// 用它算「系统结论 vs 用户判断」的一致率，这是离线指标测不到的东西。
+export const feedbackApi = {
+  // 读：公开（详情页未登录也要显示「已有 N 人认同」），用 silent 避免 401 跳登录
+  stats: (movieId) => api.get(`/feedback/${movieId}`, { silent: true }),
+  // 写：需要登录
+  vote: (movieId, agrees) => api.post(`/feedback/${movieId}`, { agrees }),
+  retract: (movieId) => api.delete(`/feedback/${movieId}`),
+  // 全库一致率总览（线上评测口径）
+  overview: () => api.get('/feedback/stats/overview')
 }
 
 // 评论 API
@@ -107,6 +126,31 @@ export const favoriteApi = {
   status: (movieId) => api.get(`/favorites/${movieId}/status`, { silent: true })
 }
 
+// 片单 API（需要登录）—— 业务扩展：把多部影片作为集合来对比分析
+export const playlistApi = {
+  list: () => api.get('/playlists'),
+  create: (data) => api.post('/playlists', data),
+  detail: (id) => api.get(`/playlists/${id}`),
+  update: (id, data) => api.put(`/playlists/${id}`, data),
+  remove: (id) => api.delete(`/playlists/${id}`),
+  addItem: (id, movieId) => api.post(`/playlists/${id}/items`, { movieId }),
+  removeItem: (id, movieId) => api.delete(`/playlists/${id}/items/${movieId}`)
+}
+
+// 报告导出。
+//
+// 用 window.open / <a href> 直接下载而不是 axios 拿 blob：
+// 报告是 GET + 附件响应，浏览器原生就能处理，
+// 走 axios 反而要手动拼 Content-Disposition 里的中文文件名（容易乱码）。
+// 但带鉴权的片单报告必须用 axios（要加 Authorization 头），见 FavoritesPage 的用法。
+export const reportApi = {
+  movieUrl: (movieId) => `/api/reports/movies/${movieId}`,
+  playlistUrl: (playlistId) => `/api/reports/playlists/${playlistId}`,
+  // 需要鉴权的下载：返回 blob
+  downloadPlaylist: (playlistId) =>
+    api.get(`/reports/playlists/${playlistId}`, { responseType: 'blob' })
+}
+
 // 管理 API（需管理员权限）
 export const adminApi = {
   setEnabled: (userId, enabled) => api.put(`/admin/users/${userId}/enabled`, null, { params: { enabled } }),
@@ -126,7 +170,11 @@ export const adminApi = {
   evalJob: (taskId) => api.get(`/admin/evaluation/job/${taskId}`),
   evalTheta: (data) => api.post('/admin/evaluation/theta', data),
   // 方面级评测：在人工复核过的标注集上算 per-aspect P/R/F1（含隐式方面检出率）
-  evalAspect: (data) => api.post('/admin/evaluation/aspect', data),
+  // config 可覆盖 timeout —— L1 全量 287 条约 10–15 分钟，默认 10 秒必超时
+  evalAspect: (data, config) => api.post('/admin/evaluation/aspect', data, config),
+  // 方面级评测异步版：L1 太慢，必须后台跑 + 轮询
+  evalAspectAsync: (data) => api.post('/admin/evaluation/aspect-async', data),
+  evalAspectJob: (taskId) => api.get(`/admin/evaluation/aspect-job/${taskId}`),
   // 完整版分词模型（可选增强，未下载时自动降级 portable）
   // 下载改为后端异步执行，接口立即返回，因此不需要超长 timeout
   modelStatus: () => api.get('/admin/model/status'),
