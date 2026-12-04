@@ -1,7 +1,9 @@
 package com.moviereview.movie;
 
+import com.moviereview.evaluation.AspectEvaluationService;
 import com.moviereview.evaluation.EvaluationService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -28,6 +30,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/admin/evaluation")
 @RequiredArgsConstructor
+@Slf4j
 public class EvaluationController {
 
     private final EvaluationService evaluationService;
@@ -52,7 +55,10 @@ public class EvaluationController {
      * 这里看六个方面各自判得准不准 —— 这才是「方面级」系统的核心指标。
      *
      * 返回两种口径（strict / withUnmentioned），必须并列报告，理由见 Service 注释。
-     * 同时返回隐式方面检测率 —— 规则锚定在构造上抓不到的表达占多少。
+     * 同时返回隐式方面检测率 —— **这是两种方法论的关键对比**：
+     * L0/L2 靠锚点词（构造上抓不到隐式表达），L1 靠语义判定。
+     *
+     * ⚠️ L1 全量要十几分钟，同步调用会拖死 Tomcat 线程。预计超时直接拒绝并提示走异步。
      */
     @PostMapping("/aspect")
     public ResponseEntity<?> aspect(@RequestBody(required = false) Map<String, Object> body) {
@@ -65,6 +71,18 @@ public class EvaluationController {
                     "error", "标注集不存在：" + dataset.toAbsolutePath()
                             + "（先跑 AI 批量标注并人工复核）"));
         }
+
+        int sampleCount = limit > 0 ? limit : aspectSampleCount(dataset);
+        long estimated = aspectEvaluationService.estimateMillis(modelKey, sampleCount);
+        if (estimated > AspectEvaluationService.ASYNC_THRESHOLD_MS) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("error", "该模型预计耗时过长（约 " + (estimated / 1000) + " 秒），"
+                    + "请改用异步接口 POST /api/admin/evaluation/aspect-async");
+            m.put("estimatedMs", estimated);
+            m.put("sampleCount", sampleCount);
+            return ResponseEntity.badRequest().body(m);
+        }
+
         try {
             return ResponseEntity.ok(aspectEvaluationService.evaluate(modelKey, dataset, limit));
         } catch (com.moviereview.sentiment.UnknownModelException
@@ -74,6 +92,73 @@ public class EvaluationController {
             return ResponseEntity.internalServerError()
                     .body(Map.of("error", String.valueOf(e.getMessage())));
         }
+    }
+
+    /**
+     * 方面级评测（异步）。立即返回 taskId，前端轮询。
+     *
+     * L1 全量 287 条约 12 分钟，远超任何合理的 HTTP 超时；
+     * 让它走后台线程，前端才能拿到进度、也不会因为浏览器超时而"看起来失败了"。
+     */
+    @PostMapping("/aspect-async")
+    public ResponseEntity<?> aspectAsync(@RequestBody(required = false) Map<String, Object> body) {
+        String modelKey = body == null || body.get("model") == null
+                ? analyzerRegistry.defaultKey() : String.valueOf(body.get("model"));
+        int limit = readInt(body, "limit", 0);
+        Path dataset = Path.of(aspectAnnotationPath);
+        if (!java.nio.file.Files.exists(dataset)) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "error", "标注集不存在：" + dataset.toAbsolutePath()));
+        }
+        // 提交前只做一次"认得且可用"的校验，不跑评测
+        try {
+            analyzerRegistry.resolve(modelKey);
+        } catch (com.moviereview.sentiment.UnknownModelException
+                 | com.moviereview.sentiment.ModelUnavailableException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        }
+
+        String taskId = aspectEvaluationService.submitAsync(modelKey, dataset, limit);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("taskId", taskId);
+        m.put("state", "RUNNING");
+        m.put("model", modelKey);
+        m.put("aspectStrategy", analyzerRegistry.aspectStrategy(modelKey));
+        m.put("estimatedMs", aspectEvaluationService.estimateMillis(modelKey,
+                limit > 0 ? limit : aspectSampleCount(dataset)));
+        m.put("pollUrl", "/api/admin/evaluation/aspect-job/" + taskId);
+        return ResponseEntity.ok(m);
+    }
+
+    /** 异步方面级评测的任务状态。 */
+    @GetMapping("/aspect-job/{taskId}")
+    public ResponseEntity<?> aspectJob(@PathVariable String taskId) {
+        var job = aspectEvaluationService.job(taskId);
+        if (job == null) {
+            return ResponseEntity.status(404).body(Map.of("error", "任务不存在：" + taskId));
+        }
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("taskId", taskId);
+        m.put("model", job.modelKey());
+        m.put("state", job.state.get());
+        m.put("elapsedMs", job.elapsedMs);
+        if (job.error.get() != null) {
+            m.put("error", job.error.get());
+        }
+        if (job.report.get() != null) {
+            m.put("report", job.report.get());
+        }
+        return ResponseEntity.ok(m);
+    }
+
+    /**
+     * 标注集可用样本数（只数 quality=ok 且 reviewed=true 的行）。
+     *
+     * 委托给 Service 而不是在这里另写一套 CSV 解析 ——
+     * 两处口径一旦漂移，就会出现"估算按 287 算、实际按 300 跑"这种难查的偏差。
+     */
+    private int aspectSampleCount(Path dataset) {
+        return aspectEvaluationService.availableSampleCount(dataset);
     }
 
     /** 评测集信息：路径、样本数、三类分布、金标准来历。 */

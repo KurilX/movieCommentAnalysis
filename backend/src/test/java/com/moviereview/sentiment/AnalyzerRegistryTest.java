@@ -113,6 +113,33 @@ class AnalyzerRegistryTest {
         var aspects = registry.aspectAnalyzer("L1").analyze("画面很美但是剧情很烂");
         assertNotNull(aspects.get("剧情"));
         assertEquals(SentimentPolarity.NEGATIVE, aspects.get("剧情").polarity());
+        // 回落时策略必须报 RULE_ANCHOR —— 否则评测报告会把规则结果说成语义结果
+        assertEquals("RULE_ANCHOR", registry.aspectStrategy("L1"));
+    }
+
+    @Test
+    @DisplayName("L0/L2 的方面识别走规则锚点，策略标识为 RULE_ANCHOR")
+    void aspectStrategy_l0l2_isRuleAnchor() {
+        AnalyzerRegistry registry = bare();
+        assertEquals("RULE_ANCHOR", registry.aspectStrategy("L0"));
+        assertEquals("RULE_ANCHOR", registry.aspectStrategy("L2"));
+        assertTrue(registry.aspectAnalyzer("L0")
+                instanceof com.moviereview.aspect.RuleBasedAspectAnalyzer);
+    }
+
+    @Test
+    @DisplayName("L1 可用时方面识别走语义判定（不再用规则锚定顶替）")
+    void aspectAnalyzer_l1Available_usesSemanticPath() {
+        // 配了完整的 L1 三项才算接入；这里不会真的发请求，只验证装配结果
+        AnalyzerRegistry registry = new AnalyzerRegistry("L0", "/nonexistent/x.onnx",
+                "/nonexistent/tok", 0.2, "sk-test-key",
+                "http://127.0.0.1:1/v1/chat/completions", "deepseek-v4.1-flash", 20);
+        assertTrue(registry.llmAvailable(), "三项齐全时 L1 应判为可用");
+
+        assertTrue(registry.aspectAnalyzer("L1")
+                        instanceof com.moviereview.aspect.SemanticAspectAnalyzer,
+                "L1 可用时必须走语义方面判定 —— 否则模型解析出的六维结果永远进不了业务路径");
+        assertEquals("SEMANTIC", registry.aspectStrategy("L1"));
     }
 
     @Test

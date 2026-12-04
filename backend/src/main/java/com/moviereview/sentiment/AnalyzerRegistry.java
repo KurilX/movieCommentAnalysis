@@ -2,6 +2,7 @@ package com.moviereview.sentiment;
 
 import com.moviereview.aspect.AspectAnalyzer;
 import com.moviereview.aspect.RuleBasedAspectAnalyzer;
+import com.moviereview.aspect.SemanticAspectAnalyzer;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -142,17 +143,44 @@ public class AnalyzerRegistry {
     }
 
     /**
-     * 解析用于方面级子句分类的分析器。
+     * 解析方面级分析器。
      *
-     * 方面分析与主分析必须用同一套句子分类器，否则"整体判正面、方面判负面"这种
-     * 自相矛盾的结果会直接出现在详情页上。L1 不可用时回落到 L0（方面级不走进程外调用）。
+     * **两种形态，按模型能力区分**：
+     *
+     * | 模型 | 方面识别方式 | 说明 |
+     * |---|---|---|
+     * | L0 / L2 | {@link RuleBasedAspectAnalyzer} | 锚点词匹配 + 子句极性；L2 只影响子句极性 |
+     * | L1 | {@link SemanticAspectAnalyzer} | 直接采用模型给出的六维语义判定 |
+     *
+     * ## 为什么 L1 必须走语义路径
+     *
+     * 在此之前这里无条件返回 {@code new RuleBasedAspectAnalyzer(resolve(key))}，
+     * 于是 L1 认真解析出的语义方面结果**从未进入业务路径** ——
+     * 文档里「L1 的方面级是真正基于语义的」只在单测里成立。
+     * 评测时三方案的方面锚定因此完全相同，差异只来自子句极性，
+     * 这在方法论上是错的：它测不出「语义方法能不能抓到隐式方面」。
+     *
+     * L1 不可用时仍回落 L0 规则（方面级不走进程外调用，且调用方已因主分析不可用而提前报错）。
      */
     public AspectAnalyzer aspectAnalyzer(String key) {
         String normalized = normalize(key);
-        if (L1.equals(normalized) && l1 == null) {
-            return new RuleBasedAspectAnalyzer(l0);
+        if (L1.equals(normalized)) {
+            if (l1 == null) {
+                return new RuleBasedAspectAnalyzer(l0);
+            }
+            return new SemanticAspectAnalyzer(l1);
         }
         return new RuleBasedAspectAnalyzer(resolve(normalized));
+    }
+
+    /**
+     * 方面识别方式标识，供能力接口与评测报告说明「这次评测测的是什么」。
+     *
+     * 不加这个字段的话，L0 与 L1 的方面级数字看起来是「同一套方法换个模型」，
+     * 实际是两种方法论 —— 论文与界面都必须能看出这个区别。
+     */
+    public String aspectStrategy(String key) {
+        return L1.equals(normalize(key)) && l1 != null ? "SEMANTIC" : "RULE_ANCHOR";
     }
 
     /** 默认模型的方面分析器。 */
