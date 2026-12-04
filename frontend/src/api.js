@@ -1,10 +1,27 @@
 import axios from 'axios'
 import { authState } from './auth'
 
+/**
+ * API 基地址。
+ *
+ * 两种部署形态（同一份代码，靠构建期变量区分）：
+ * 1. 服务器版：前后端同源，nginx 把 /api 反代到 8081，用默认的 '/api'。
+ * 2. GitHub Pages 版：静态站托管在 kurilx.github.io，API 在另一台机器上，
+ *    必须给绝对地址。由 workflow 注入 VITE_API_BASE。
+ *
+ * ⚠️ Pages 是 HTTPS。如果这里填 http:// 的地址，浏览器会按「混合内容」直接拦截，
+ * 页面会白屏且控制台报 Mixed Content —— 这不是代码 bug，是浏览器安全策略。
+ * 所以 Pages 版的目标 API 必须同样是 HTTPS（见 docs/部署.md 的说明）。
+ */
+const base = import.meta.env.VITE_API_BASE || ''
+
 const api = axios.create({
-  baseURL: '/api',
+  baseURL: base ? `${base}/api` : '/api',
   timeout: 10000
 })
+
+/** 后端绝对地址（用于下载 PDF 这类不走 axios 的地方）。 */
+export const API_ORIGIN = base
 
 // 请求拦截器：添加 JWT
 api.interceptors.request.use(config => {
@@ -144,8 +161,10 @@ export const playlistApi = {
 // 走 axios 反而要手动拼 Content-Disposition 里的中文文件名（容易乱码）。
 // 但带鉴权的片单报告必须用 axios（要加 Authorization 头），见 FavoritesPage 的用法。
 export const reportApi = {
-  movieUrl: (movieId) => `/api/reports/movies/${movieId}`,
-  playlistUrl: (playlistId) => `/api/reports/playlists/${playlistId}`,
+  // 下载地址走 API_ORIGIN：Pages 版前端与后端不同源，
+  // 写死 '/api/...' 会请求到 github.io 上（404），必须拼上后端的绝对地址。
+  movieUrl: (movieId) => `${API_ORIGIN}/api/reports/movies/${movieId}`,
+  playlistUrl: (playlistId) => `${API_ORIGIN}/api/reports/playlists/${playlistId}`,
   // 需要鉴权的下载：返回 blob
   downloadPlaylist: (playlistId) =>
     api.get(`/reports/playlists/${playlistId}`, { responseType: 'blob' })

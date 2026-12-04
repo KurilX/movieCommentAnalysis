@@ -32,6 +32,12 @@ app:
     dir: ../data
     import-enabled: true
 
+  # 跨域白名单（逗号分隔）。GitHub Pages 版前端与后端不同源，必须显式列出，
+  # 否则浏览器预检 OPTIONS 会被 Spring 直接 403，前端所有接口都拿不到数据。
+  # 生产环境用环境变量覆盖：APP_CORS_ALLOWED_ORIGINS=https://kurilx.github.io
+  cors:
+    allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173,http://8.134.99.108,https://kurilx.github.io}
+
   analysis:
     model:
       # 默认模型：L0（无外部依赖，保证"什么都没配也能跑"）

@@ -7,8 +7,21 @@
  */
 import { createRouter, createWebHistory } from 'vue-router'
 
+/**
+ * 路由 base。
+ *
+ * GitHub Pages 的站点挂在 `/<repo>/` 子路径下（https://kurilx.github.io/movieCommentAnalysis/），
+ * 不是域名根。如果 base 还是 '/'，刷新任意深层路由（如 /movie/xxx）都会被 Pages
+ * 当成不存在的文件返回 404 —— SPA 的 history 路由在静态托管上必须靠 404.html 兜底，
+ * 而 Github Pages 兜底后 URL 仍是根路径，vue-router 又会匹配不上。
+ *
+ * 用 Vite 的 BASE_URL：构建时由 --base 决定，服务器版是 '/'，Pages 版是 '/movieCommentAnalysis/'。
+ * 两边共用同一份代码，不需要分叉。
+ */
+const base = import.meta.env.BASE_URL || '/'
+
 const router = createRouter({
-  history: createWebHistory(),
+  history: createWebHistory(base),
   routes: [
     { path: '/', name: 'home', component: () => import('./pages/HomePage.vue') },
     { path: '/movie/:id', name: 'movie-detail', component: () => import('./pages/MovieDetailPage.vue') },

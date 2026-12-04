@@ -1,0 +1,180 @@
+name: Deploy to GitHub Pages and Cloud Server
+
+# 一份代码，两个部署目标：
+#   1. GitHub Pages  —— 纯静态，API 指向服务器
+#   2. 阿里云服务器  —— 静态文件 + Spring Boot 后端 + MySQL（同源，nginx 反代 /api）
+#
+# ⚠️ 为什么 Pages 版能连上后端：
+#    浏览器对「HTTPS 页面请求 HTTP 接口」会按混合内容直接拦截。
+#    所以 Pages 版注入的 VITE_API_BASE 必须是 https:// 的地址。
+#    本机服务器目前没有备案域名，80/443 无法签发公网可信证书，
+#    因此 Pages 版的 API 暂时指向与服务器同源的方式不可行 —— 见 README 的说明。
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ---------- 1. 构建前端（两份产物） ----------
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install deps
+        working-directory: frontend
+        run: npm ci
+
+      # Pages 版：挂在 /movieCommentAnalysis/ 子路径下
+      - name: Build for GitHub Pages
+        working-directory: frontend
+        env:
+          VITE_API_BASE: ${{ vars.API_BASE_URL }}
+        run: npx vite build --base=/movieCommentAnalysis/
+
+      - name: Save Pages artifact
+        run: |
+          mkdir -p pages-dist
+          cp -r frontend/dist/* pages-dist/
+          # SPA 的 history 路由兜底：GitHub Pages 对未知路径返回 404，
+          # 用 404.html 复制一份 index.html，刷新深层路由才不会白页。
+          cp pages-dist/index.html pages-dist/404.html
+          # 关掉 Jekyll，否则下划线开头的文件会被过滤
+          touch pages-dist/.nojekyll
+
+      # 服务器版：根路径，同源 API
+      - name: Build for server
+        working-directory: frontend
+        run: npx vite build --base=/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pages-dist
+          path: pages-dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-dist
+          path: frontend/dist
+
+  # ---------- 2. 部署到 GitHub Pages ----------
+  deploy-pages:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pages-dist
+          path: .
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  # ---------- 3. 部署静态前端到服务器 ----------
+  deploy-server-frontend:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: server-dist
+          path: dist
+
+      - name: Upload to server
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          mkdir -p ~/.ssh
+          echo "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+          # 只清 assets 与 index.html，保留 posters（海报有自己的更新流程）
+          ssh -o StrictHostKeyChecking=yes "root@$HOST" \
+            "rm -rf /opt/movie/www/assets /opt/movie/www/index.html"
+          scp -r -o StrictHostKeyChecking=yes dist/* "root@$HOST:/opt/movie/www/"
+          ssh -o StrictHostKeyChecking=yes "root@$HOST" "chmod -R a+r /opt/movie/www"
+
+      - name: Verify
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' "http://$HOST/")
+          echo "GET / -> $code"
+          [ "$code" = "200" ] || exit 1
+          api=$(curl -s "http://$HOST/api/movies?page=1&size=1" | head -c 40)
+          echo "API -> $api"
+          echo "$api" | grep -q '"movies"' || { echo "API 返回异常"; exit 1; }
+
+  # ---------- 4. 部署后端 jar ----------
+  deploy-backend:
+    needs: deploy-server-frontend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Build jar
+        working-directory: backend
+        run: mvn -B -q package -DskipTests
+
+      - name: Upload jar and restart
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          mkdir -p ~/.ssh
+          echo "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+          JAR=backend/target/movie-sentiment-backend-0.1.0-SNAPSHOT.jar
+          scp -o StrictHostKeyChecking=yes "$JAR" "root@$HOST:/opt/movie/app/app.jar.new"
+          ssh -o StrictHostKeyChecking=yes "root@$HOST" '
+            mv /opt/movie/app/app.jar.new /opt/movie/app/app.jar
+            systemctl restart movie-backend
+          '
+
+      - name: Wait for health
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          for i in $(seq 1 60); do
+            if curl -sf -m 3 "http://$HOST/actuator/health" >/dev/null 2>&1; then
+              echo "backend UP after $((i*3))s"
+              curl -s "http://$HOST/actuator/health"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "后端未在 3 分钟内就绪"
+          exit 1
