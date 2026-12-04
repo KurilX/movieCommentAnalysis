@@ -59,7 +59,15 @@
     </header>
 
     <main class="app-main">
-      <router-view />
+      <!-- 路由切换：整页淡入 + 轻微上抬。
+           为什么不做左右滑动：这套设计是「翻页」而不是「层级推进」，
+           滑动会暗示层级关系，而这里所有页面是并列的。
+           mode="out-in" 是必须的 —— 默认同时进出会出现两页重叠的一帧。 -->
+      <router-view v-slot="{ Component }">
+        <transition name="page" mode="out-in">
+          <component :is="Component" />
+        </transition>
+      </router-view>
     </main>
 
     <footer class="app-foot">
@@ -217,6 +225,25 @@ const handleLogout = () => {
 .nav-logout:hover { color: var(--ink); border-bottom-color: var(--rule-strong); }
 
 .app-main { flex: 1; }
+
+/* 路由切换过渡：进入时上抬 8px 淡入，离开时只淡出（不动方向）。
+   ⚠️ 只过渡 opacity 与 transform —— 过渡 height 会触发整页重排，
+   在维度矩阵这种大表上能明显卡一下。 */
+.page-enter-active {
+  transition: opacity var(--dur-3) var(--ease-out),
+              transform var(--dur-3) var(--ease-out);
+}
+
+.page-leave-active {
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+
+.page-enter-from {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+.page-leave-to { opacity: 0; }
 
 .app-foot {
   max-width: var(--page-max);

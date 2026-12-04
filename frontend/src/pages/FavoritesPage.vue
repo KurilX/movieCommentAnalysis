@@ -71,11 +71,12 @@
         </p>
       </div>
 
-      <div v-else class="fav-list">
+      <div v-else class="fav-list reveal-seq">
         <article
           v-for="(f, i) in sortedFavorites"
           :key="f.movieId"
           class="fav-row"
+          :style="{ '--i': Math.min(i, 12) }"
         >
           <span class="fav-idx">{{ String(i + 1).padStart(2, '0') }}</span>
 
@@ -306,7 +307,10 @@ onMounted(load)
   align-items: center;
   padding: var(--sp-4) 0;
   border-bottom: 1px solid var(--rule);
+  transition: background-color var(--dur-2) var(--ease-out);
 }
+
+.fav-row:hover { background: var(--paper-2); }
 
 .fav-idx {
   font-family: var(--mono);
@@ -314,8 +318,9 @@ onMounted(load)
   color: var(--ink-3);
 }
 
-/* 92×129 而不是 62×88：占位海报本身是「片名写在海报上」的设计，
-   缩小到 62px 宽时上面的字完全糊掉，只剩一个色块。 */
+/* 92×129 而不是 62×88：早期占位海报是「片名写在海报上」的设计，
+   缩小到 62px 宽时上面的字完全糊掉，只剩一个色块。
+   现在换成了真实海报，这个尺寸仍然合适 —— 92px 恰好能看清海报画面。 */
 .fav-poster {
   display: block;
   width: 92px;
@@ -324,7 +329,15 @@ onMounted(load)
   overflow: hidden;
 }
 
-.fav-poster img { width: 100%; height: 100%; object-fit: cover; }
+.fav-poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  /* 悬停时照片极轻微放大。1.03 是上限 —— 再大就变成图库网站的语汇了。 */
+  transition: transform var(--dur-2) var(--ease-out);
+}
+
+.fav-poster:hover img { transform: scale(1.03); }
 
 .poster-fallback {
   display: flex;

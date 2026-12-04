@@ -33,7 +33,7 @@
         第一版把它做成页头右侧一个 380px 的小方框，等于把主结论降级成了
         页头的装饰 —— 那和原来六张卡片平铺没有本质区别。
         现在：反白整块海报宽度、结论句 44px、强弱项并排、适合谁看单独一行。 -->
-      <section v-if="advice" class="page verdict-hero" :data-verdict="advice.verdict">
+      <section v-if="advice" class="page verdict-hero reveal" :data-verdict="advice.verdict">
         <!-- 结论栏：黑底白字。整页最重的视觉权重放在这里，
              让「推荐 / 不推荐」是第一眼看到的东西。 -->
         <div class="vh-bar">
@@ -207,10 +207,18 @@
                   <th>可引用性</th>
                 </tr>
               </thead>
-              <tbody>
-                <tr v-for="a in dims" :key="a.name">
+              <tbody class="reveal-seq">
+                <tr v-for="(a, ai) in dims" :key="a.name" :style="{ '--i': ai }">
                   <td class="name">{{ a.name }}</td>
-                  <td class="num big">{{ a.smoothedScore.toFixed(1) }}</td>
+                  <td class="num big">
+                    <CountUp
+                      v-if="a.sampleCount > 0"
+                      :value="a.smoothedScore"
+                      :decimals="1"
+                      :delay="ai * 60"
+                    />
+                    <template v-else>{{ a.smoothedScore.toFixed(1) }}</template>
+                  </td>
                   <td class="num">{{ a.sampleCount }}</td>
                   <td class="num neg-pos">
                     {{ a.positiveCount }} / {{ a.neutralCount }} / {{ a.negativeCount }}
@@ -244,9 +252,11 @@
             </table>
 
             <!-- 横向条：给一个不依赖表格的视觉比较。50 分基准刻度要标出来，
-                 否则「50 分」会被读成「中等评价」而不是「没有信息」。 -->
-            <div class="dim-bars">
-              <div v-for="a in dims" :key="a.name" class="dim-row">
+                 否则「50 分」会被读成「中等评价」而不是「没有信息」。
+                 数字用 CountUp 与柱子同步增长 —— 柱子展开而数字直接跳出，
+                 会让人以为是两件事。延迟按行错峰，跟入场顺序一致。 -->
+            <div class="dim-bars reveal-seq">
+              <div v-for="(a, ai) in dims" :key="a.name" class="dim-row" :style="{ '--i': ai }">
                 <span class="dim-label">{{ a.name }}</span>
                 <div class="bar-track dim-track">
                   <div
@@ -256,7 +266,18 @@
                   ></div>
                   <span class="bar-mid"></span>
                 </div>
-                <span class="dim-val">{{ a.smoothedScore.toFixed(1) }}</span>
+                <span class="dim-val">
+                  <CountUp
+                    v-if="a.sampleCount > 0"
+                    :value="a.smoothedScore"
+                    :decimals="1"
+                    :delay="ai * 80"
+                  />
+                  <!-- 0 条提及：数字仍然显示 50.0（与上面成绩表一致），但不做滚动。
+                       50.0 在这里是贝叶斯平滑的产物、不是实测值；让它从 0 滚上来，
+                       看起来就像「量出来的 50 分」。不滚 = 静态的占位感。 -->
+                  <template v-else>{{ a.smoothedScore.toFixed(1) }}</template>
+                </span>
                 <span class="dim-n">n={{ a.sampleCount }}</span>
               </div>
             </div>
@@ -400,8 +421,15 @@
         <!-- 侧栏：海报 + 简要指标。数据在左，图在右，符合「先读结论后看图」 -->
         <aside class="side-col">
           <div class="side-block poster-block">
-            <img :src="movie.posterUrl || `/posters/${movieId}.svg`" :alt="movie.title" class="side-poster">
-            <p class="caption">本地生成的占位封面 · 无外部请求</p>
+            <img
+              :src="movie.posterUrl || `/posters/${movieId}.svg`"
+              :alt="movie.title"
+              class="side-poster"
+            >
+            <!-- 封面说明必须区分两种来源：真实海报 / 抓取失败后的占位图。
+                 早先这句写死「本地生成的占位封面」，换上真海报之后就成了假话。
+                 判据是扩展名：抓取脚本落 .jpg，抓不到的片子仍是 .svg。 -->
+            <p class="caption">{{ posterCaption }}</p>
           </div>
 
           <div class="side-block" v-if="advice">
@@ -409,15 +437,29 @@
             <dl class="side-facts">
               <div>
                 <dt>好评率</dt>
-                <dd>{{ positiveRatePct }}<span class="unit">%</span></dd>
+                <dd>
+                  <CountUp :value="positiveRatePct" :decimals="1" />
+                  <span class="unit">%</span>
+                </dd>
               </div>
               <div>
                 <dt>维度均值</dt>
-                <dd>{{ advice.aspectAverage?.toFixed(1) ?? '—' }}</dd>
+                <dd>
+                  <CountUp
+                    v-if="advice.aspectAverage != null"
+                    :value="advice.aspectAverage"
+                    :decimals="1"
+                    :delay="120"
+                  />
+                  <template v-else>—</template>
+                </dd>
               </div>
               <div>
                 <dt>影评样本</dt>
-                <dd>{{ distTotal }}<span class="unit">条</span></dd>
+                <dd>
+                  <CountUp :value="distTotal" :delay="240" />
+                  <span class="unit">条</span>
+                </dd>
               </div>
             </dl>
           </div>
@@ -457,6 +499,7 @@ import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { movieApi, favoriteApi, playlistApi, reportApi, feedbackApi } from '../api'
 import { authState } from '../auth'
+import CountUp from '../components/CountUp.vue'
 
 const route = useRoute()
 const movieId = route.params.id
@@ -514,6 +557,24 @@ const distTotal = computed(() => (dist.value.positive || 0) + (dist.value.neutra
 const positiveRatePct = computed(() => {
   if (!distTotal.value) return '0.0'
   return ((dist.value.positive / distTotal.value) * 100).toFixed(1)
+})
+
+/**
+ * 封面来源说明。
+ *
+ * 真实海报来自豆瓣（`data/scripts/fetch_posters.py` 抓取后本地托管）。
+ * 当前 20 部全部是真海报，但回退分支必须保留：新增影片或抓取失败时
+ * 仍会落到 `generate_posters.py` 的 SVG 占位图。
+ *
+ * 两者的说明必须不一样 —— 把占位图说成「真实海报」是伪造，
+ * 把真海报说成「占位封面」则是自我贬低，还抹掉了「无外部请求」这个真优势。
+ */
+const posterCaption = computed(() => {
+  const url = movie.value.posterUrl || ''
+  if (url.endsWith('.jpg')) {
+    return '海报图源：豆瓣 · 已本地托管，页面不发起外部请求'
+  }
+  return '本地生成的占位封面 · 该片海报未抓到'
 })
 
 /**

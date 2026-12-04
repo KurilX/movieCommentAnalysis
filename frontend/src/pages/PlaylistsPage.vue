@@ -56,8 +56,13 @@
         <small>在上面的输入框里命名一个，就能把影片放进来做集合分析</small>
       </div>
 
-      <div v-else class="pl-list">
-        <article v-for="(p, i) in lists" :key="p.id" class="pl-row">
+      <div v-else class="pl-list reveal-seq">
+        <article
+          v-for="(p, i) in lists"
+          :key="p.id"
+          class="pl-row"
+          :style="{ '--i': Math.min(i, 12) }"
+        >
           <span class="pl-idx">{{ String(i + 1).padStart(2, '0') }}</span>
 
           <div class="pl-info">
@@ -234,7 +239,10 @@ onMounted(load)
   align-items: center;
   padding: var(--sp-4) 0;
   border-bottom: 1px solid var(--rule);
+  transition: background-color var(--dur-2) var(--ease-out);
 }
+
+.pl-row:hover { background: var(--paper-2); }
 
 .pl-idx {
   font-family: var(--mono);

@@ -30,23 +30,23 @@
 
       <!-- ===== 集合分析：这部分是整个片单的价值 ===== -->
       <section class="page pld-summary" v-if="data.movies.length">
-        <dl class="sum-grid">
-          <div class="emphasis">
+        <dl class="sum-grid reveal-seq">
+          <div class="emphasis" style="--i:0">
             <dt>片单平均好评率</dt>
             <dd>{{ (summary.avgPositiveRate * 100).toFixed(1) }}<span class="unit">%</span></dd>
             <div class="sub">按 {{ summary.availableCount }} 部有效影片计算</div>
           </div>
-          <div>
+          <div style="--i:1">
             <dt>最强维度</dt>
             <dd class="dim-word">{{ summary.strongestDim || '—' }}</dd>
             <div class="sub">片单内均分 <b>{{ summary.strongestScore }}</b></div>
           </div>
-          <div>
+          <div style="--i:2">
             <dt>最弱维度</dt>
             <dd class="dim-word">{{ summary.weakestDim || '—' }}</dd>
             <div class="sub">片单内均分 <b>{{ summary.weakestScore }}</b></div>
           </div>
-          <div>
+          <div style="--i:3">
             <dt>样本不足的格子</dt>
             <dd>{{ summary.insufficientCells }}<span class="unit">/ {{ summary.totalCells }}</span></dd>
             <div class="sub">
@@ -62,8 +62,13 @@
             <p class="kicker">各维度在片单内的均分</p>
             <span class="mono-note">只统计有提及的影片</span>
           </div>
-          <div class="dim-rows">
-            <div v-for="(score, name) in summary.dimAvg" :key="name" class="dim-row">
+          <div class="dim-rows reveal-seq">
+            <div
+              v-for="(score, name, di) in summary.dimAvg"
+              :key="name"
+              class="dim-row"
+              :style="{ '--i': di }"
+            >
               <span class="dim-name">{{ name }}</span>
               <div class="bar-track dim-track">
                 <div class="bar-fill" :style="{ width: score + '%' }"></div>

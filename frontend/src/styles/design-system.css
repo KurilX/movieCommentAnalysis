@@ -90,6 +90,198 @@
 }
 
 /* ==========================================================================
+   动效
+   --------------------------------------------------------------------------
+   印刷品式动效的四条原则（改之前先读，动画最容易把设计系统搞坏）：
+
+   1. **只动位移与透明度**。不做缩放弹出、不做弹性回弹 —— 那是 App 的语汇。
+      唯一例外是数据条的 scaleX 生长，因为它表达的是「值从 0 长到这个数」，
+      是有信息含义的动，不是装饰。
+   2. **短**。120–420ms。超过 500ms 的入场在演示时会被当成卡顿。
+   3. **一次只动一层**。页面淡入做完再轮到列表逐条，不要所有东西一起响。
+   4. **必须尊重 prefers-reduced-motion**。统一在文件末尾用开关收口，
+      不要在组件里各写一份。
+   ========================================================================== */
+
+:root {
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  /* easeOutCubic 的贝塞尔近似。数据条**必须**用它，且必须和 CountUp 里的
+     JS 缓动 1-(1-t)³ 完全一致 —— 两者是同一条记录的两种表达，
+     曲线不同就会出现「柱子已经 50%、数字才 12%」。不要改成 --ease-out：
+     那条曲线前段陡得多，柱子会明显跑到数字前面。 */
+  --ease-count: cubic-bezier(0.33, 1, 0.68, 1);
+  --dur-1: 120ms;   /* 状态色、下划线这类即时反馈 */
+  --dur-2: 240ms;   /* 悬停位移 */
+  --dur-3: 380ms;   /* 入场（位移 + 淡入） */
+  /* 数据条展开。必须与数字滚动（CountUp 的 duration = 1000）用**同一个时长**，
+     否则中途会脱节。1000ms 是能看清「在长」又不拖沓的档位。 */
+  --dur-bar: 1000ms;
+  --stagger: 42ms;  /* 列表逐条入场的间隔 */
+}
+
+@keyframes ds-rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: none; }
+}
+
+@keyframes ds-fade {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+/* 数据条生长：从左边 0 拉到位。仅用于「宽度代表数值」的条，以及章节头顶线 */
+@keyframes ds-bar {
+  from { transform: scaleX(0); }
+  to   { transform: scaleX(1); }
+}
+
+/* ---------- 入场原语 ---------- */
+
+/* 单块入场 */
+.reveal {
+  animation: ds-rise var(--dur-3) var(--ease-out) both;
+}
+
+/* 延迟入场：给同一区域里需要错开的少数几块用（不依赖父容器加 .reveal-seq） */
+.reveal-late { animation-delay: 90ms; }
+.reveal-later { animation-delay: 180ms; }
+
+/* 容器内逐条入场。子元素自己声明 --i（0 起），不支持 --i 时退化为同时入场 */
+.reveal-seq > * {
+  animation: ds-rise var(--dur-3) var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * var(--stagger));
+}
+
+/* ---------- 区块出现过渡（Vue <transition name="rise">） ----------
+   用于「结果在原位置长出来」这类局部出现，例如提交分析后的结果块。
+   不写成全局 .reveal 那一套：.reveal 是 CSS 动画、挂载即播；
+   这里需要离开时也淡出，所以必须由 Vue 的 transition 类名驱动。 */
+.rise-enter-active {
+  transition: opacity var(--dur-3) var(--ease-out),
+              transform var(--dur-3) var(--ease-out);
+}
+
+.rise-leave-active {
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+
+.rise-enter-from {
+  opacity: 0;
+  transform: translateY(12px);
+}
+
+.rise-leave-to { opacity: 0; }
+
+/* ---------- 交互反馈 ---------- */
+
+/* 链接与按钮的颜色变化统一走这里，避免各页各写一份 transition。
+   只过渡颜色相关的属性，不动 transform —— 位移留给悬停态显式声明。 */
+a,
+button,
+summary,
+[role="button"] {
+  transition:
+    color var(--dur-1) var(--ease-out),
+    background-color var(--dur-1) var(--ease-out),
+    border-color var(--dur-1) var(--ease-out),
+    opacity var(--dur-1) var(--ease-out);
+}
+
+/* 主按钮：悬停时墨色向强调色偏移一格，比反色闪烁克制 */
+.btn-ink {
+  transition:
+    background-color var(--dur-2) var(--ease-out),
+    color var(--dur-2) var(--ease-out);
+}
+
+.btn-ink:hover:not(:disabled) { background: var(--accent); }
+
+/* 幽灵按钮：边框压紧 + 轻微内缩，模拟按压前的预备动作 */
+.btn-ghost {
+  transition:
+    border-color var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out),
+    transform var(--dur-1) var(--ease-out);
+}
+
+.btn-ghost:hover { transform: translateY(-1px); }
+.btn-ghost:active { transform: translateY(0); }
+
+/* 数据行悬停：整行压深一档纸色，而不是给整行加投影 */
+.dtable tbody tr {
+  transition: background-color var(--dur-2) var(--ease-out);
+}
+
+.dtable tbody tr:hover { background: var(--paper-2); }
+
+/* 章节头：入场时顶端那条 2px 重线从左端拉开，是「新章节开始」的视觉提示。
+   ⚠️ 不能让 .section-head 自己 scaleX —— 那会把里面的标题文字一起横向压扁，
+   380ms 内看起来像字体被挤了一下。线交给 ::before 单独长，
+   具体实现写在下面「分隔与章节头」里的 .section-head 定义处
+   （必须在基础样式之后，否则 border-color 会被基础规则盖回去）。 */
+
+/* ---------- 数据条生长 ---------- */
+
+/* 宽度代表数值的条：从 0 长到位。
+   注意必须加 both 并给 transform-origin，否则会从中心向两边长，读起来像在收缩。
+
+   ⚠️ 起跑用 html.bars-ready 门控，不是挂载即播。
+   理由：首屏渲染 20×5 矩阵会把主线程连续占用一秒多，CSS 动画在这期间
+   要么被跳过、要么与数字滚动脱节（出现「柱子 80%、数字还是 50」）。
+   由 src/idle.js 在主线程空闲时统一加 .bars-ready，柱子和数字同时起跑。
+   没有这个 class 时 transform 一直是 scaleX(0) —— 不是没动画，是还没到时间。 */
+.bar-fill {
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: background-color var(--dur-2) var(--ease-out);
+}
+
+html.bars-ready .bar-fill {
+  animation: ds-bar var(--dur-bar) var(--ease-count) both;
+}
+
+.polarity-bar > span {
+  transform: scaleX(0);
+  transform-origin: left center;
+}
+
+html.bars-ready .polarity-bar > span {
+  animation: ds-bar var(--dur-bar) var(--ease-count) both;
+}
+
+/* 极性堆叠条三段依次长出，体现「正 / 中 / 负」的叠加顺序 */
+.polarity-bar > span:nth-child(2) { animation-delay: 60ms; }
+.polarity-bar > span:nth-child(3) { animation-delay: 120ms; }
+
+/* ---------- 图片载入 ---------- */
+
+/* 海报：载入后轻微淡入，避免「先一块灰底、再啪地跳出图」。
+   animation 在元素创建时开始，图片解码更慢时会直接以最终态出现 —— 无害。 */
+img {
+  animation: ds-fade var(--dur-2) var(--ease-out) both;
+}
+
+/* ==========================================================================
+   动效收口：系统开了「减少动态效果」就全部关掉
+   --------------------------------------------------------------------------
+   不是把时长设成 0（那仍会触发一次重排），而是直接取消 animation/transition。
+   这一条必须放在文件最后，否则会被上面的规则覆盖回来。
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ==========================================================================
    基础重置
    ========================================================================== */
 
@@ -212,15 +404,32 @@ a { color: inherit; }
 .rule { border: 0; border-top: 1px solid var(--rule); margin: 0; }
 .rule-strong { border: 0; border-top: 2px solid var(--ink); margin: 0; }
 
-/* 章节头：顶端 2px 重线 + 等宽小标题，是全站统一的「新章节开始」信号 */
+/* 章节头：顶端 2px 重线 + 等宽小标题，是全站统一的「新章节开始」信号。
+
+   入场时重线从左端拉开。⚠️ 线由 ::before 单独画、单独长：
+   直接给 .section-head 加 scaleX 会把标题文字一起横向压扁。
+   border-top 保持 2px 但设成透明，只用来占位（否则线条生长前会有 2px 抖动）。 */
 .section-head {
+  position: relative;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: var(--sp-6);
   padding-top: 14px;
-  border-top: 2px solid var(--ink);
+  border-top: 2px solid transparent;
   margin-bottom: var(--sp-5);
+}
+
+.section-head::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -2px;
+  height: 2px;
+  background: var(--ink);
+  transform-origin: left center;
+  animation: ds-bar var(--dur-3) var(--ease-out) both;
 }
 
 .section-head .kicker { margin: 0; }

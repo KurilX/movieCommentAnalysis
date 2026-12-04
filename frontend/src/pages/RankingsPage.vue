@@ -25,8 +25,8 @@
           <span class="mono-note">只收录样本达标的影片</span>
         </div>
 
-        <div class="dim-grid">
-          <div v-for="(e, name) in data.byAspect" :key="name" class="dim-col">
+        <div class="dim-grid reveal-seq">
+          <div v-for="(e, name, di) in data.byAspect" :key="name" class="dim-col" :style="{ '--i': di }">
             <h3 class="dim-name">{{ e.dimension }}</h3>
             <p class="dim-meta">
               {{ e.sufficientCount }}/{{ e.totalCount }} 部样本达标
@@ -322,6 +322,13 @@ onMounted(load)
   padding: 9px 0;
   border-bottom: 1px solid var(--rule);
   text-decoration: none;
+  transition: padding-left var(--dur-1) var(--ease-out),
+              background-color var(--dur-2) var(--ease-out);
+}
+
+.rk-row:hover {
+  padding-left: 3px;
+  background: var(--paper-2);
 }
 
 .rk-val {

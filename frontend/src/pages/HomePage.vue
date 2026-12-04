@@ -1,7 +1,7 @@
 <template>
   <div class="home">
     <!-- ===== 首屏：论点 + 四个关键数字 ===== -->
-    <section class="page hero">
+    <section class="page hero reveal">
       <p class="kicker">
         全库矩阵 · <span>{{ summary.totalMovies || '—' }}</span> 部 ×
         {{ aspects.length || 5 }} 个方面 · <span>{{ formatNum(summary.totalComments) }}</span> 条影评
@@ -15,25 +15,38 @@
            其余三格是支撑证据，用同一字号但纸底。
            为什么不用卡片：四张白卡片会各自成为独立焦点，
            而这里的四个数字是同一句话的四个分句，共用一个横排才读得通。 -->
-      <dl class="figures">
-        <div class="emphasis">
+      <dl class="figures reveal-seq">
+        <div class="emphasis" style="--i:0">
           <dt>全库影评</dt>
-          <dd>{{ formatNum(summary.totalComments) }}<span class="unit">条</span></dd>
+          <dd>
+            <CountUp :value="summary.totalComments || 0" separator />
+            <span class="unit">条</span>
+          </dd>
           <div class="sub">{{ summary.totalMovies }} 部影片 · 每部约 200 条</div>
         </div>
-        <div>
+        <div style="--i:1">
           <dt>好评率区间</dt>
-          <dd>{{ rateRange.min }}<span class="unit">–</span>{{ rateRange.max }}<span class="unit">%</span></dd>
+          <dd>
+            <CountUp :value="rateRange.min" />
+            <span class="unit">–</span><CountUp :value="rateRange.max" />
+            <span class="unit">%</span>
+          </dd>
           <div class="sub">跨度 {{ rateRange.span }} 点，<b>不足以区分</b></div>
         </div>
-        <div>
+        <div style="--i:2">
           <dt>维度分数区间</dt>
-          <dd>{{ scoreRange.min }}<span class="unit">–</span>{{ scoreRange.max }}</dd>
+          <dd>
+            <CountUp :value="scoreRange.min" />
+            <span class="unit">–</span><CountUp :value="scoreRange.max" />
+          </dd>
           <div class="sub">跨度 {{ scoreRange.span }} 点，区分度是好评率的 <b>{{ scoreRange.ratio }} 倍</b></div>
         </div>
-        <div>
+        <div style="--i:3">
           <dt>样本不足格</dt>
-          <dd>{{ summary.insufficientCells }}<span class="unit">/ {{ summary.totalCells }}</span></dd>
+          <dd>
+            <CountUp :value="summary.insufficientCells || 0" />
+            <span class="unit">/ <CountUp :value="summary.totalCells || 0" /></span>
+          </dd>
           <div class="sub">{{ summary.insufficientCells }} 格 <b>&lt;{{ threshold }} 条</b>，标为仅参照</div>
         </div>
       </dl>
@@ -81,7 +94,7 @@
 
       <template v-else>
         <div class="matrix-scroll">
-          <div class="matrix">
+          <div class="matrix reveal-seq">
             <!-- 表头：维度名 + 该维度有几部片有数据 -->
             <div class="mh first">影片</div>
             <div v-for="a in aspects" :key="a" class="mh dim">
@@ -90,14 +103,25 @@
             </div>
             <div class="mh rate">好评率</div>
 
-            <!-- 行 -->
+            <!-- 行：每一行的三块（片名 / 五维格 / 好评率）共用同一个 --i，
+                 于是同一行同时入场、相邻行错开 42ms —— 看起来是「一行行读下来」，
+                 而不是 120 个格子同时炸出来。 -->
             <template v-for="(m, i) in sortedMovies" :key="m.id">
-              <router-link :to="`/movie/${m.id}`" class="mname">
+              <router-link
+                :to="`/movie/${m.id}`"
+                class="mname"
+                :style="{ '--i': Math.min(i, 12) }"
+              >
                 <span class="idx">{{ String(i + 1).padStart(2, '0') }}</span>
                 <span class="t" :title="m.title">{{ splitTitle(m.title).zh }}</span>
               </router-link>
 
-              <div v-for="a in aspects" :key="a" class="mcell">
+              <div
+                v-for="a in aspects"
+                :key="a"
+                class="mcell"
+                :style="{ '--i': Math.min(i, 12) }"
+              >
                 <div
                   class="mblock"
                   :data-tone="tone(cellOf(m, a).smoothedScore)"
@@ -109,7 +133,11 @@
                 </div>
               </div>
 
-              <router-link :to="`/movie/${m.id}`" class="mrate">
+              <router-link
+                :to="`/movie/${m.id}`"
+                class="mrate"
+                :style="{ '--i': Math.min(i, 12) }"
+              >
                 {{ (m.positiveRate * 100).toFixed(1) }}<span class="pct">%</span>
               </router-link>
             </template>
@@ -164,8 +192,8 @@
         </router-link>
       </div>
 
-      <div class="leaders">
-        <div v-for="a in aspects" :key="a" class="leader-col">
+      <div class="leaders reveal-seq">
+        <div v-for="(a, ai) in aspects" :key="a" class="leader-col" :style="{ '--i': ai }">
           <h3 class="leader-dim">{{ a }}</h3>
           <p class="leader-dim-n">
             {{ coveredByAspect[a] || 0 }}/{{ summary.totalMovies }} 部有提及 ·
@@ -173,7 +201,13 @@
           </p>
 
           <template v-if="leaderTop(a)">
-            <div class="leader-top">{{ leaderTop(a).smoothedScore.toFixed(1) }}</div>
+            <div class="leader-top">
+              <CountUp
+                :value="leaderTop(a).smoothedScore"
+                :decimals="1"
+                :delay="ai * 90"
+              />
+            </div>
             <div class="leader-movie">
               {{ splitTitle(leaderTop(a).title).zh }}
               <br>
@@ -223,6 +257,7 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { movieApi } from '../api'
+import CountUp from '../components/CountUp.vue'
 
 const loading = ref(true)
 const loadError = ref('')
@@ -527,6 +562,26 @@ onMounted(load)
 /* 矩阵宽 900px 起，窄屏横向滚动而不是压扁 —— 压扁会让数字挤在一起 */
 .matrix-scroll { overflow-x: auto; }
 
+/* 单元格入场见 design-system.css 的 .reveal-seq；这里只管悬停反馈。
+
+   ⚠️ 不做「整行高亮」：这是一张 20×5 的对照表，读法是纵向比同一维度，
+   整行变色会把注意力强行拉到横向，反而干扰对比。
+
+   ⚠️ 环画在 .mcell 的留白上，不画在色块边缘：
+   色块有六档深浅（从浅纸到纯黑），画在色块上的环必然在某一档看不见 ——
+   墨色环在深色格上消失，纸色环在浅色格上消失。画在格子的留白处，
+   底下永远是纸色，一色通吃六档，也不用按 data-tone 分两套。 */
+.mcell { transition: outline-color var(--dur-1) var(--ease-out); }
+
+.mcell:hover {
+  outline: 1px solid var(--ink);
+  outline-offset: -3px;
+}
+
+/* 空心格（样本不足）描边本来就是墨色，悬停换成强调色才有反馈 */
+.mcell:hover .mblock[data-weak="true"] { border-color: var(--accent); }
+.mcell:hover .mblock[data-empty="true"] { background: var(--paper-3); }
+
 .matrix {
   display: grid;
   grid-template-columns: 250px repeat(5, minmax(80px, 1fr)) 90px;
@@ -572,8 +627,12 @@ onMounted(load)
   text-decoration: none;
   color: inherit;
   min-width: 0;
+  transition: padding-left var(--dur-2) var(--ease-out);
 }
 
+/* 片名悬停：整格右移 3px + 变强调色。
+   位移方向与「点进去」一致，是这套设计里少数允许动的地方。 */
+.mname:hover { padding-left: 3px; }
 .mname:hover .t { color: var(--accent); }
 
 .mname .idx {
@@ -801,8 +860,10 @@ onMounted(load)
   font-size: 11.5px;
   text-decoration: none;
   color: inherit;
+  transition: padding-left var(--dur-1) var(--ease-out);
 }
 
+.leader-item:hover { padding-left: 3px; }
 .leader-item:hover .li-name { color: var(--accent); }
 
 .li-name {

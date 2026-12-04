@@ -8,6 +8,13 @@ import App from './App.vue'
 import router from './router'
 import { authState } from './auth'
 
+// 注意：这里**不要**提前调用 idle.js 的 armIdle()。
+// 那样会在首屏渲染（20×5 矩阵，主线程被占 1.6s）期间就把 .bars-ready 加上，
+// 数据条在动画还没轮到绘制时就开始跑，等空闲下来时它已经跑完 ——
+// 而数字那时才起跑，于是出现「柱子 80%、数字 50」的脱节画面。
+// 正确做法是让第一个 CountUp 在挂载后懒触发 whenIdle()，
+// 那一刻才是「数据已渲染完、主线程真的空下来了」。
+
 /**
  * 启动时校验一次登录态。
  *

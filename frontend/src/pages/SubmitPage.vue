@@ -67,7 +67,10 @@
       </p>
     </section>
 
-    <!-- ===== 结果 ===== -->
+    <!-- ===== 结果 =====
+         结果块用 transition 包住：点「开始分析」后结果是在原位置长出来的，
+         不做过渡会「啪」地出现一整段复杂表格，容易被当成页面跳变。 -->
+    <transition name="rise">
     <section v-if="result" class="block result">
       <div class="section-head">
         <p class="kicker">分析结果</p>
@@ -105,8 +108,8 @@
               <th>触发词</th>
             </tr>
           </thead>
-          <tbody>
-            <tr v-for="row in aspectRows" :key="row.name">
+          <tbody class="reveal-seq">
+            <tr v-for="(row, ri) in aspectRows" :key="row.name" :style="{ '--i': ri }">
               <td class="name">{{ row.name }}</td>
               <td>
                 <span class="polarity-mini" :data-p="row.polarity">{{ polarityLabel(row.polarity) }}</span>
@@ -133,6 +136,7 @@
         大模型分析中…（约 3–4 秒）
       </p>
     </section>
+    </transition>
   </div>
 </template>
 
