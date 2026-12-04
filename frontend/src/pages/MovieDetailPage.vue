@@ -422,7 +422,7 @@
         <aside class="side-col">
           <div class="side-block poster-block">
             <img
-              :src="movie.posterUrl || `/posters/${movieId}.svg`"
+              :src="assetUrl(movie.posterUrl || `/posters/${movieId}.svg`)"
               :alt="movie.title"
               class="side-poster"
             >
@@ -497,7 +497,7 @@
 import { ref, onMounted, computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { movieApi, favoriteApi, playlistApi, reportApi, feedbackApi } from '../api'
+import { movieApi, favoriteApi, playlistApi, reportApi, feedbackApi, assetUrl } from '../api'
 import { authState } from '../auth'
 import CountUp from '../components/CountUp.vue'
 

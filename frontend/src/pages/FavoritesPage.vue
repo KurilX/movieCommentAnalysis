@@ -81,7 +81,7 @@
           <span class="fav-idx">{{ String(i + 1).padStart(2, '0') }}</span>
 
           <router-link :to="`/movie/${f.movieId}`" class="fav-poster">
-            <img v-if="f.posterUrl" :src="f.posterUrl" :alt="f.title || f.movieId">
+            <img v-if="f.posterUrl" :src="assetUrl(f.posterUrl)" :alt="f.title || f.movieId">
             <span v-else class="poster-fallback">无封面</span>
           </router-link>
 
@@ -118,7 +118,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { favoriteApi } from '../api'
+import { favoriteApi, assetUrl } from '../api'
 import { authState } from '../auth'
 
 const router = useRouter()

@@ -23,6 +23,28 @@ const api = axios.create({
 /** 后端绝对地址（用于下载 PDF 这类不走 axios 的地方）。 */
 export const API_ORIGIN = base
 
+/**
+ * 海报等静态资源的基地址。
+ *
+ * 海报由后端返回 `/posters/Mxxx.jpg` 这种**根绝对**路径（服务器版由 nginx 直接服务）。
+ * 但 GitHub Pages 把站点挂在 `/movieCommentAnalysis/` 子路径下，
+ * 浏览器会把 `/posters/...` 解析成 `https://kurilx.github.io/posters/...` → 404。
+ *
+ * 两种部署下海报都在「前端的静态目录」里，所以：
+ * - 服务器版：BASE_URL 是 '/'，拼出来还是 '/posters/...'
+ * - Pages 版：BASE_URL 是 '/movieCommentAnalysis/'，拼成 '/movieCommentAnalysis/posters/...'
+ */
+const BASE_URL = import.meta.env.BASE_URL || '/'
+
+/** 把后端给的 `/posters/x.jpg` 转成当前部署形态下可访问的地址。 */
+export const assetUrl = (path) => {
+  if (!path) return ''
+  // 已经是绝对 URL（http/https/data:）就原样返回，别再拼前缀
+  if (/^(https?:)?\/\//.test(path) || path.startsWith('data:')) return path
+  const normalized = path.startsWith('/') ? path.slice(1) : path
+  return BASE_URL.endsWith('/') ? BASE_URL + normalized : `${BASE_URL}/${normalized}`
+}
+
 // 请求拦截器：添加 JWT
 api.interceptors.request.use(config => {
   const token = authState.token.value
