@@ -1,14 +1,13 @@
 name: Deploy to GitHub Pages and Cloud Server
 
-# 一份代码，两个部署目标：
-#   1. GitHub Pages  —— 纯静态，API 指向服务器
-#   2. 阿里云服务器  —— 静态文件 + Spring Boot 后端 + MySQL（同源，nginx 反代 /api）
+# 一份代码，三个部署目标：
+#   1. GitHub Pages  —— 纯静态，API 指向服务器（需 HTTPS，见 docs/部署.md）
+#   2. 阿里云静态站  —— nginx 服务，API 同源反代
+#   3. 阿里云后端    —— 服务器拉代码自建，不传 jar（124MB 太慢）
 #
-# ⚠️ 为什么 Pages 版能连上后端：
+# ⚠️ Pages 版能连上后端的前提：
 #    浏览器对「HTTPS 页面请求 HTTP 接口」会按混合内容直接拦截。
 #    所以 Pages 版注入的 VITE_API_BASE 必须是 https:// 的地址。
-#    本机服务器目前没有备案域名，80/443 无法签发公网可信证书，
-#    因此 Pages 版的 API 暂时指向与服务器同源的方式不可行 —— 见 README 的说明。
 
 on:
   push:
@@ -130,24 +129,12 @@ jobs:
           echo "API -> $api"
           echo "$api" | grep -q '"movies"' || { echo "API 返回异常"; exit 1; }
 
-  # ---------- 4. 部署后端 jar ----------
+  # ---------- 4. 部署后端：让服务器自己构建 ----------
   deploy-backend:
     needs: deploy-server-frontend
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-          cache: maven
-
-      - name: Build jar
-        working-directory: backend
-        run: mvn -B -q package -DskipTests
-
-      - name: Upload jar and restart
+      - name: Trigger build on server
         env:
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           HOST: ${{ secrets.DEPLOY_HOST }}
@@ -157,24 +144,24 @@ jobs:
           chmod 600 ~/.ssh/id_ed25519
           ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
 
-          JAR=backend/target/movie-sentiment-backend-0.1.0-SNAPSHOT.jar
-          scp -o StrictHostKeyChecking=yes "$JAR" "root@$HOST:/opt/movie/app/app.jar.new"
-          ssh -o StrictHostKeyChecking=yes "root@$HOST" '
-            mv /opt/movie/app/app.jar.new /opt/movie/app/app.jar
-            systemctl restart movie-backend
-          '
+          # 为什么不在 GitHub 上构建再传 jar：
+          # jar 有 124 MB（onnxruntime 48.6 + tokenizers 17.3 + hanlp 7.6），
+          # 从 GitHub 传到阿里云实测只有 60 KB/s，要 30 分钟以上，
+          # 而且网络一抖就前功尽弃。服务器自己 git pull + mvn package
+          # 只要 1–2 分钟，还免掉大文件传输。
+          ssh -o StrictHostKeyChecking=yes "root@$HOST" \
+            '/opt/movie/deploy/build.sh'
 
-      - name: Wait for health
+      - name: Verify health and data
         env:
           HOST: ${{ secrets.DEPLOY_HOST }}
         run: |
-          for i in $(seq 1 60); do
-            if curl -sf -m 3 "http://$HOST/actuator/health" >/dev/null 2>&1; then
-              echo "backend UP after $((i*3))s"
-              curl -s "http://$HOST/actuator/health"
-              exit 0
-            fi
-            sleep 3
-          done
-          echo "后端未在 3 分钟内就绪"
-          exit 1
+          echo "--- health ---"
+          curl -sf -m 10 "http://$HOST/actuator/health"
+          echo ""
+          echo "--- 数据接口 ---"
+          body=$(curl -s -m 10 "http://$HOST/api/movies?page=1&size=1")
+          echo "$body" | head -c 200
+          echo ""
+          echo "$body" | grep -q '"movies"' || { echo "API 返回异常"; exit 1; }
+          echo "✅ 部署验证通过"
