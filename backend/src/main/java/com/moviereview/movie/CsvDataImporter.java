@@ -61,6 +61,7 @@ public class CsvDataImporter implements ApplicationRunner {
             return;
         }
         int inserted = 0;
+        int posterRefreshed = 0;
         try (BufferedReader reader = Files.newBufferedReader(csv, StandardCharsets.UTF_8)) {
             String line;
             boolean header = true;
@@ -70,7 +71,25 @@ public class CsvDataImporter implements ApplicationRunner {
                 String[] p = splitCsv(line, 7);
                 if (p.length < 2) continue;
                 String id = p[0].trim();
-                if (id.isEmpty() || movieMapper.selectById(id) != null) continue;
+                if (id.isEmpty()) continue;
+
+                String posterUrl = emptyToNull(stripQuotes(p.length > 5 ? p[5] : null));
+                Movie existing = movieMapper.selectById(id);
+                if (existing != null) {
+                    // 已存在：只同步 posterUrl。
+                    //
+                    // 为什么不做「存在就跳过」：海报是外部资产，换图（占位 SVG → 真实
+                    // 抓取的海报）不会改 movieId，于是老数据库永远停在旧图上，
+                    // 而 CSV 已经指向新文件 —— 页面上就会出现「文件在、显示的还是旧图」。
+                    // 只同步这一列是因为它无害且幂等；标题/导演等字段不动，
+                    // 避免手工在库里改过的元数据被 CSV 覆盖。
+                    if (posterUrl != null && !posterUrl.equals(existing.getPosterUrl())) {
+                        existing.setPosterUrl(posterUrl);
+                        movieMapper.updateById(existing);
+                        posterRefreshed++;
+                    }
+                    continue;
+                }
 
                 Movie m = new Movie();
                 m.setId(id);
@@ -78,7 +97,7 @@ public class CsvDataImporter implements ApplicationRunner {
                 m.setDirector(emptyToNull(stripQuotes(p.length > 2 ? p[2] : null)));
                 m.setActors(emptyToNull(stripQuotes(p.length > 3 ? p[3] : null)));
                 m.setReleaseYear(parseInt(p.length > 4 ? p[4] : null));
-                m.setPosterUrl(emptyToNull(stripQuotes(p.length > 5 ? p[5] : null)));
+                m.setPosterUrl(posterUrl);
                 m.setSynopsis(emptyToNull(stripQuotes(p.length > 6 ? p[6] : null)));
                 m.setCommentCount(0);
                 m.setCreatedAt(LocalDateTime.now());
@@ -86,7 +105,7 @@ public class CsvDataImporter implements ApplicationRunner {
                 inserted++;
             }
         }
-        log.info("电影导入完成：新增 {} 部", inserted);
+        log.info("电影导入完成：新增 {} 部，更新海报 {} 部", inserted, posterRefreshed);
     }
 
     private void importComments() throws Exception {
