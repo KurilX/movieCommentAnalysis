@@ -38,6 +38,9 @@ scripts/*.log
 !.scratch/ui-redesign/data-facts.md
 .scratch/pdf-test/
 .scratch/**/*.cjs
+# 临时探测脚本与启动日志（*.log 已在上方全局忽略，这里补 .err）
+.scratch/*.err
+.scratch/*.ps1
 
 # Python
 __pycache__/
@@ -53,6 +56,11 @@ Thumbs.db
 # Env
 .env
 .env.local
+
+# Docker 运行期数据（MySQL 数据文件、日志、容器内产物）
+# 这些是部署机上生成的，不进 Git —— 体积大且因机器而异。
+volumes/
+logs/
 
 # MySQL init SQL (optional, can be committed)
 # data/sql/*.sql

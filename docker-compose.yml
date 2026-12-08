@@ -1,28 +1,121 @@
-version: '3.8'
+# 电影评论分析系统 —— 全栈编排
+#
+# 设计原则（改之前先读）：
+#
+# 1. **端口只绑 127.0.0.1，绝不对外**。
+#    这台机器 80/443 是宿主机 nginx 在服务（还挂着一堆别的项目：
+#    meshcentral、actGame 工作台、frps 等）。容器如果 `-p 80:80`
+#    会把它们全冲掉。统一入口永远是宿主机 nginx，它反代到这些容器。
+#
+# 2. **MySQL 用 13306 而不是 3306**。
+#    宿主机上原本就有一份 MySQL 跑在 3306（宝塔装的），
+#    movie_sentiment 库也在那里。迁移期两者要能共存，
+#    端口撞了直接起不来。迁完之后宿主机那份可以停。
+#
+# 3. **数据用 bind mount 到 ./volumes/**，不用 named volume。
+#    理由：需要能直接 tar 备份、能进目录看文件。
+#    named volume 藏在 /var/lib/docker/volumes 里，
+#    备份要绕 docker 命令，换机器迁移更麻烦。
+#
+# 4. **后端不打包进镜像，挂 jar**。
+#    jar 有 124MB，每次改代码重建镜像要传 100MB+ 层，很慢。
+#    宿主机构建完挂进去，重启容器即可生效（秒级）。
+#    要完全自包含时，把 backend 的 build 段取消注释即可。
+#
+# 用法：
+#   docker compose up -d            # 起全栈
+#   docker compose logs -f backend  # 看后端日志
+#   docker compose restart backend  # 换 jar 后重启
+#   docker compose down             # 停（数据保留在 ./volumes）
+
+name: movie
 
 services:
+  # ---------------- MySQL ----------------
   mysql:
     image: mysql:8.0
-    container_name: movie-sentiment-mysql
+    container_name: movie-mysql
+    restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: root
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
       MYSQL_DATABASE: movie_sentiment
+      MYSQL_USER: moviereview
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-MovieSent2026!}
       TZ: Asia/Shanghai
     ports:
-      - "3306:3306"
+      # 只绑本机。宿主机原有 3306 被占用，这里用 13306 避开。
+      - "127.0.0.1:13306:3306"
     volumes:
-      - mysql-data:/var/lib/mysql
-      - ./data/sql:/docker-entrypoint-initdb.d
-    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+      - ./volumes/mysql:/var/lib/mysql
+      - ./volumes/mysql-init:/docker-entrypoint-initdb.d:ro
+    command: >
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci
+      --default-time-zone=+08:00
+    healthcheck:
+      # 后端要等 MySQL 真的能应答再起，否则第一次连库直接连接被拒
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p${MYSQL_ROOT_PASSWORD:-root}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    # 2G 内存的机器，给 MySQL 设上限，别让它把后端挤死
+    deploy:
+      resources:
+        limits:
+          memory: 600M
 
-  redis:
-    image: redis:7-alpine
-    container_name: movie-sentiment-redis
+  # ---------------- 后端 Spring Boot ----------------
+  backend:
+    image: eclipse-temurin:17-jre
+    container_name: movie-backend
+    restart: unless-stopped
+    # ⚠️ 必须有 command。这个镜像的 ENTRYPOINT 是 /__cacert_entrypoint.sh，
+    # 不写 command 时它跑完就退出（ExitCode=0），然后被 restart 策略无限拉起 ——
+    # 表现为容器不停 Restarting、日志空白、health 一直 unhealthy。
+    # 踩过一次，别再删。
+    command: ["java", "-jar", "/app/app.jar"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      TZ: Asia/Shanghai
+      # 容器内走服务名 mysql，不是 localhost
+      SPRING_DATASOURCE_URL: >-
+        jdbc:mysql://mysql:3306/movie_sentiment?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&createDatabaseIfNotExist=true&rewriteBatchedStatements=true
+      SPRING_DATASOURCE_USERNAME: moviereview
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:-MovieSent2026!}
+      APP_DATA_DIR: /app/data
+      APP_CORS_ALLOWED_ORIGINS: ${CORS_ORIGINS:-http://8.134.99.108,http://localhost:5173,https://kurilx.github.io}
+      # 1870MB 的机器：堆上限 700M，串行 GC 省内存
+      JAVA_TOOL_OPTIONS: -Xms256m -Xmx700m -XX:+UseSerialGC -Dfile.encoding=UTF-8
+    volumes:
+      # ⚠️ 挂载点不能嵌套在只读目录下。
+      # 踩过的坑：原来写 `./app:/app:ro` + `./data:/app/data:ro`，
+      # 容器启动直接失败：
+      #   error mounting "/opt/movie/data" to rootfs at "/app/data":
+      #   mkdir .../merged/app/data: read-only file system
+      # 因为 /app 整体是 ro，docker 无法在它下面创建 /app/data 这个挂载点。
+      # 现在把 jar 单独挂成文件，/app 本身不整体只读。
+      - ./app/app.jar:/app/app.jar:ro
+      - ./data:/app/data:ro
+      - ./logs:/app/logs
     ports:
-      - "6379:6379"
-    volumes:
-      - redis-data:/data
+      # 只给宿主机 nginx 反代用
+      - "127.0.0.1:18081:8081"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8081/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 900M
 
-volumes:
-  mysql-data:
-  redis-data:
+# ⚠️ 关于 nginx：
+#   前端静态文件与 80/443 入口保留在**宿主机 nginx**（/etc/nginx/conf.d/movie.conf），
+#   它反代到 127.0.0.1:18081（本编排的 backend）。
+#   不把 nginx 也放进容器的原因见文件头第 1 条 ——
+#   这台机器的 443 是 meshcentral 的 default_server，搬进容器会直接冲掉它。
